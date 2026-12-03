@@ -48,11 +48,11 @@ c = c.replace(LOOP, "{ u32 t = sz3; z = 0; if (t < 0x100) { z += 8; t <<= 8; } i
 for fn in ("rtp", "interp_far"):
     c, n = re.subn(r"^static void %s\(" % fn, "static __attribute__((noinline, cold)) void %s_exact(" % fn, c, flags=re.M)
     assert n == 1, f"gte.c: {fn} not found"
-c = c.replace("GTE gte;", "GTE gte;\nstatic int gte_rt_small;\nstatic void gte_rt_check(void);\n"
+c = c.replace("GTE gte;", "GTE gte;\nstatic int gte_rt_small;\nstatic inline void gte_rt_check(int);\n"
               "static void rtp(s16, s16, s16, int, int, int);\nstatic void interp_far(int, int, s32, s32, s32);", 1)
 RT = "if (reg < 5) { gte.RT[reg * 2] = lo; if (reg * 2 + 1 < 9) gte.RT[reg * 2 + 1] = hi; return; }"
 assert c.count(RT) == 1, "gte_write_ctrl: rotation matrix store not found"
-c = c.replace(RT, RT.replace("return; }", "gte_rt_check(); return; }"))
+c = c.replace(RT, RT.replace("return; }", "gte_rt_check(reg); return; }"))
 fast = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "port", "psyq", "gte_fast.c"),
             encoding="utf-8").read()
 CMD = INL + "void gte_command(u32 code)"
