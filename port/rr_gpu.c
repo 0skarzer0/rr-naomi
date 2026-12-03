@@ -620,6 +620,12 @@ u32 psx_DrawOTag(ARGS)
             extern uint32_t rr_gte_rtp_n, rr_gte_rtp_slow;
             rr_log("rr: rtp per frame %lu (slow %lu)\n", (unsigned long) (rr_gte_rtp_n / 128),
                    (unsigned long) (rr_gte_rtp_slow / 128));
+            extern uint32_t rr_gte_why[6];
+            rr_log("rr: rtp slow: lm %lu of %lu m12 %lu m3 %lu h %lu screen %lu\n", (unsigned long) rr_gte_why[0] / 128,
+                   (unsigned long) rr_gte_why[1] / 128, (unsigned long) rr_gte_why[2] / 128,
+                   (unsigned long) rr_gte_why[3] / 128, (unsigned long) rr_gte_why[4] / 128,
+                   (unsigned long) rr_gte_why[5] / 128);
+            memset(rr_gte_why, 0, sizeof rr_gte_why);
             rr_gte_rtp_n = rr_gte_rtp_slow = 0;
             rr_prof_report(128);
         }
