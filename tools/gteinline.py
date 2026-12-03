@@ -53,6 +53,13 @@ c = c.replace("GTE gte;", "GTE gte;\nstatic int gte_rt_small;\nstatic inline voi
 RT = "if (reg < 5) { gte.RT[reg * 2] = lo; if (reg * 2 + 1 < 9) gte.RT[reg * 2 + 1] = hi; return; }"
 assert c.count(RT) == 1, "gte_write_ctrl: rotation matrix store not found"
 c = c.replace(RT, RT.replace("return; }", "gte_rt_check(reg); return; }"))
+# ... and gte_rtp_ok / gte_of_small when it loads the translation or the screen offset.
+for r, name in ((5, "TRX"), (6, "TRY"), (7, "TRZ"), (24, "OFX"), (25, "OFY")):
+    CASE = "case %d:%s gte.%s = (s32)v; break;" % (r, " " if r < 10 else "", name)
+    assert c.count(CASE) == 1, f"gte_write_ctrl: {name} store not found"
+    c = c.replace(CASE, CASE.replace("break;", "gte_ok_update(); break;"))
+c = c.replace("static inline void gte_rt_check(int);", "static inline void gte_rt_check(int);\n"
+              "static inline void gte_ok_update(void);", 1)
 fast = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "port", "psyq", "gte_fast.c"),
             encoding="utf-8").read()
 # RTPT: the three vertices in one call (rtpt, gte_fast.c), the stacks written once in the common case.
