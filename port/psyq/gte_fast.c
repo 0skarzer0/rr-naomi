@@ -118,7 +118,7 @@ slow:
     rtp_mid(vx, vy, vz, sf, lm, last);
 }
 
-static __attribute__((noinline)) void interp_far(int sf, int lm, s32 r, s32 g, s32 b)
+static __attribute__((noinline)) void interp_far_mid(int sf, int lm, s32 r, s32 g, s32 b)
 {
     s32 i1, i2, i3, m1, m2, m3;
 
@@ -140,5 +140,31 @@ static __attribute__((noinline)) void interp_far(int sf, int lm, s32 r, s32 g, s
     gte.IR2 = sat_ir(2, m2, lm);
     gte.IR3 = sat_ir(3, m3, lm);
     push_rgb(sat_col(1, m1 >> 4), sat_col(2, m2 >> 4), sat_col(3, m3 >> 4));
+}
+/* interp_far's common case, as rtp's: sf = 1 and nothing saturates (IR1-3 of the difference within 16 bits, and
+ * each result within 0..0xFFF, so that IR1-3 and the colour need no clamp, whatever lm): no FLAG bit changes. */
+static __attribute__((noinline)) void interp_far(int sf, int lm, s32 r, s32 g, s32 b)
+{
+    s32 i1, i2, i3, m1, m2, m3;
+
+    if (!sf || !FITS(gte.RFC, 0x40000) || !FITS(gte.GFC, 0x40000) || !FITS(gte.BFC, 0x40000) ||
+        !FITS(r, 0x40000000) || !FITS(g, 0x40000000) || !FITS(b, 0x40000000))
+        goto slow;
+    i1 = ((gte.RFC << 12) - r) >> 12;
+    i2 = ((gte.GFC << 12) - g) >> 12;
+    i3 = ((gte.BFC << 12) - b) >> 12;
+    if (((u32)(i1 + 0x8000) | (u32)(i2 + 0x8000) | (u32)(i3 + 0x8000)) >= 0x10000u)
+        goto slow;
+    m1 = (i1 * gte.IR0 + r) >> 12;
+    m2 = (i2 * gte.IR0 + g) >> 12;
+    m3 = (i3 * gte.IR0 + b) >> 12;
+    if (((u32)m1 | (u32)m2 | (u32)m3) >= 0x1000u)
+        goto slow;
+    gte.MAC1 = m1; gte.MAC2 = m2; gte.MAC3 = m3;
+    gte.IR1 = (s16)m1; gte.IR2 = (s16)m2; gte.IR3 = (s16)m3;
+    push_rgb((u8)(m1 >> 4), (u8)(m2 >> 4), (u8)(m3 >> 4));
+    return;
+slow:
+    interp_far_mid(sf, lm, r, g, b);
 }
 #undef FITS

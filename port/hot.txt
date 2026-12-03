@@ -1,0 +1,21 @@
+# Functions placed together at the start of the program (build_rr.sh: their sections become .text.hot.*), so that
+# the ones that take a frame's time do not throw each other out of the SH-4's instruction cache (8 KB, direct
+# mapped: two functions 8 KB apart share its lines). From the board's sampling profile (RR_PROF=1), the attract
+# demo; together about 8 KB. One name per line, as the section is named (no leading underscore).
+rtp
+rtp.constprop.0
+interp_far
+interp_far.constprop.0
+psx_gte_rtpt
+psx_gte_rtps
+psx_func_80044098
+psx_func_80042538
+psx_func_80040140
+psx_func_8003FDF8
+psx_func_8003FFF8
+psx_func_8004006C
+psx_AddPrim
+AddPrim
+func_80043B3C
+func_800267E4
+func_8003446C

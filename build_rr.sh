@@ -46,7 +46,7 @@ fi
 # 3. The game's C for the SH-4.
 OBJ=$WORK/obj/game; rm -rf "$OBJ" "$WORK/src"; mkdir -p "$OBJ"
 python3 "$HERE/tools/fixsrc.py" "$WORK/rr-decomp/src/fn" "$WORK/src"
-CFLAGS="-O2 -m4-single -ml -std=gnu89 -fno-strict-aliasing -fwrapv -w -I$WORK/rr-decomp/include -include $HERE/port/include/rr_port.h"
+CFLAGS="-O2 -m4-single -ml -std=gnu89 -fno-strict-aliasing -fwrapv -ffunction-sections -w -I$WORK/rr-decomp/include -include $HERE/port/include/rr_port.h"
 SSP=""; [ -n "${RR_SSP:-}" ] && SSP="-fstack-protector-all -DRR_SSP" && CFLAGS="$CFLAGS $SSP"   # stack overrun check
 # include_asm.h assembles include/labels.inc by a relative path
 (cd "$WORK/rr-decomp" && ls "$WORK"/src/*.c | xargs -P "$(nproc)" -I{} sh -c '"$0"/sh-elf-gcc '"$CFLAGS"' -c -o "$1"/$(basename {} .c).o {}' "$SHBIN" "$OBJ")
@@ -68,12 +68,17 @@ rm -f "$G/gte.c"; python3 "$HERE/tools/gteinline.py" "$WORK/rr-decomp/tools/m0" 
     "$HERE/port/psyq/handwritten.txt" "$G/psyq.c" --ptrs "$G/psyq_ptrs.txt")
 CC=$KOS_CC_BASE/bin/$KOS_CC_PREFIX-gcc
 OC=$KOS_CC_BASE/bin/$KOS_CC_PREFIX-objcopy
-GENFLAGS="$KOS_CFLAGS ${RR_ALIGNCHK:+-DRR_ALIGNCHK} ${RR_NOMMU:+-DRR_NOMMU} ${RR_GENOPT:--Os} -w -fno-strict-aliasing -fwrapv -I$HERE/port/psyq -I$G"
+GENFLAGS="$KOS_CFLAGS ${RR_ALIGNCHK:+-DRR_ALIGNCHK} ${RR_NOMMU:+-DRR_NOMMU} ${RR_GENOPT:--Os} -ffunction-sections -w -fno-strict-aliasing -fwrapv -I$HERE/port/psyq -I$G"
 for f in psyq psx_relocs; do $CC $GENFLAGS -c "$G/$f.c" -o "$B/$f.o"; done
 for f in "$HERE"/port/*.c; do $CC $KOS_CFLAGS $SSP ${RR_CHECK:+-DRR_CHECK} ${RR_PROF:+-DRR_PROF} ${RR_NOMMU:+-DRR_NOMMU} -O2 -Wall -Wno-unused -I"$HERE/port" -c "$f" -o "$B/$(basename "$f" .c).o"; done
 # the game's main (and its __main) become rr_game_main: KallistiOS's main is ours
 $OC --redefine-sym _main=_rr_game_main --redefine-sym ___main=_rr_game___main "$WORK/obj/game.o" "$B/game.o"
-$CC $KOS_LDFLAGS -o "$WORK/rr.elf" "$B"/*.o "$G/psx_syms.ld" $KOS_LIBS -lm 2> "$WORK/link.log" ||
+# the hot functions together (port/hot.txt)
+HOT=$(grep -v '^#' "$HERE/port/hot.txt" | awk 'NF{printf " --rename-section .text.%s=.text.hot.%02d", $1, NR}')
+for o in "$B/game.o" "$B/psyq.o"; do $OC $HOT "$o"; done
+printf 'SECTIONS { .text.hot : { *(SORT(.text.hot.*)) } } INSERT AFTER .text;
+' > "$G/hot.ld"   # KallistiOS's script has no .text.hot
+$CC $KOS_LDFLAGS -o "$WORK/rr.elf" "$B"/*.o "$G/psx_syms.ld" -Wl,-T,"$G/hot.ld" $KOS_LIBS -lm 2> "$WORK/link.log" ||
   { grep -m60 "undefined reference\|error" "$WORK/link.log" | sed 's/.*undefined reference to/  missing/' | sort -u; exit 1; }
 "$KOS_CC_BASE/bin/$KOS_CC_PREFIX-nm" "$WORK/rr.elf" | awk '/ _end$| _psx_ram$/{print "  " $3 " = 0x" $1}'
 
