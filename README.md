@@ -8,8 +8,10 @@ parcheada para NAOMI (`NAOMI_HOST`) y [dc2naomi](https://github.com/0skarzer0/dc
 NAOMI.
 
 **Estado (2026-12-03):** arranca y se juega **en la placa** (mueble de Crazy Taxi, volante y pedales): título,
-demo, menú y carrera, a 24-30 cuadros/s. Efectos y música hechos (el registro de la placa dice que suenan), aún sin
-escuchar. Plan y estado en [docs/plan.md](docs/plan.md).
+demo, menú y carrera, a 30 cuadros/s (como en la PlayStation), con efectos y música. Las caras cercanas se dibujan
+enteras con la perspectiva de la PowerVR en lugar de partirlas en trozos. Contador de cuadros por segundo arriba a la
+derecha. Mandos: volante, gas y freno; palanca = arriba/abajo (marchas); START + palanca = B/A. Plan y estado en
+[docs/plan.md](docs/plan.md).
 
 Uso (en WSL o Ubuntu): `D2N=ruta/a/dc2naomi bash build_rr.sh "CARPETA_DEL_DISCO"` → `build/rr_dc2naomict.bin`.
 

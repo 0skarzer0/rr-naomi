@@ -102,10 +102,31 @@
     demo pone la pista 8, 0 cortes, mismos tiempos por cuadro. La imagen pasa a 48 MB comprimida (28 s de envío).
   - Falta que alguien lo oiga: el registro dice que suena, nadie lo ha escuchado todavía.
 
+- 2026-12-03 (placa, .251; el usuario: "la música funciona perfectamente"): **30 cuadros/s**, mandos y contador.
+  - Mandos: mapa `wheelud` del residente (elección del usuario): palanca = arriba/abajo, que con el neGcon son las
+    marchas (configuración 0 del juego, tabla `D_800742D8`: abajo sube de marcha, arriba baja); START + palanca = B/A
+    (lo que antes hacía la palanca), START + freno/gas = R/L.
+  - Contador de cuadros por segundo arriba a la derecha (`RR_FPS=0` lo quita): verde a 29 o más, amarillo desde 20.
+  - Caché de instrucciones: el grupo de `hot.txt` iba detrás de todo el código, y cualquier cambio en otro fichero lo
+    movía dentro de los 8 KB de la caché: hasta 6 ms más por cuadro sin tocar el GTE. Ahora va en un sitio fijo
+    (`ALIGN(8192) + 0x11C0`, donde caía en la mejor disposición medida) y las medidas vuelven a ser comparables.
+  - **La subdivisión** (`func_80044098`, en ensamblador, traducida): el juego parte cada cara cercana en hasta 16x16
+    trozos (INTPL y RTPT de cada esquina) porque la GPU de la PlayStation pega las texturas sin perspectiva. Medido en
+    placa sin ella: el juego de 17,8-25,5 a 10,6-16,2 ms. Ahora `psyq2c` manda las llamadas del juego a `rr_subdiv`
+    (`port/psyq/gte_fast.c`): proyecta las cuatro esquinas y, si todas están delante de la cámara sin saturar, escribe
+    un solo POLY_FT4 como lo escribiría la rutina sin subdividir (`RR_SUBCHK=1` los compara con ella: 0 diferencias en
+    la demo; las esquinas van v0, v2, v1, v3) y guarda las cuatro SZ en una tabla; el índice viaja en los 5 bits que
+    la GPU no lee encima de cada X e Y. `rr_gpu.c` da a esas esquinas z = 1/SZ y la PowerVR pega la textura con
+    perspectiva (mejor que los trozos). Para que z quede libre, todos los polígonos van a la lista translúcida en el
+    orden de la OT (autosort de KallistiOS apagado) y sin prueba de profundidad: el orden del pintor, exacto. El 98 %
+    de las caras van enteras; las que cruzan el plano de la cámara siguen por la rutina.
+  - Placa, demo: juego 10,9-17,4 ms, conversión 2,7-4,1 ms (antes 17,8-25,5 y 4,2-6,2): **30,0 cuadros/s en todas
+    las ventanas de carrera** (medido con el reloj de la música; 60 en menús). Flycast: carrera, menús, marcador y
+    pausa se ven bien.
+
 ## Siguiente
 
 1. Colores y transparencias contra capturas de la PlayStation; la pantalla gigante de la salida (sale en magenta:
    la imagen que el juego copia en VRAM con `StoreImage`/`LoadImage`).
-2. Escuchar efectos y música en el mueble (volúmenes, tono, que la música cambie al acabar cada pista).
-3. Velocidad: 24-30 cuadros/s; para 30 fijos hay que bajar del todo de 33 ms (rtp, `interp_far`, el subdivisor).
-4. Volante y pedales del mueble.
+2. Que el usuario vea en el mueble las texturas con perspectiva (caras enteras) y las marchas con la palanca.
+3. Tarjeta de memoria (récords), si el usuario la quiere.
