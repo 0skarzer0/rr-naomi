@@ -21,6 +21,7 @@
 #include <dc/sound/sfxmgr.h>
 #include <dc/sound/aica_comm.h>
 #include <dc/spu.h>
+#include <dc/g2bus.h>
 #include "rr.h"
 
 typedef uint32_t u32;
@@ -139,6 +140,7 @@ static int vab_body(u32 a)
     const uint8_t *b = ptr(a);
     static int16_t buf[65536];
     u32 off = 0, dst = SND_BASE;
+    int last = 0;
     int i;
 
     if (!snd_ready) {
@@ -168,10 +170,24 @@ static int vab_body(u32 a)
         bank.smp[i].loopstart = ls;
         off += raw;
         dst += (n * 2 + 31) & ~31u;
+        last = i;
     }
     bank.ok = 1;
-    rr_log("rr: VAB body %lu bytes -> %lu bytes of PCM at %06lX\n", (unsigned long) off,
-           (unsigned long) (dst - SND_BASE), (unsigned long) SND_BASE);
+    {   /* the last sample read back (still in buf): the NAOMI's sound RAM is 8 MB, where a Dreamcast's 2 MB would
+         * mirror the driver at 0 */
+        const smp_t *s = &bank.smp[last];
+        volatile const uint32_t *r = (volatile const uint32_t *) (SPU_RAM_UNCACHED_BASE + s->addr);
+        const uint32_t *w = (const uint32_t *) buf;
+        u32 k, bad = 0;
+        for (k = 0; k < s->len / 2; k++) {
+            if ((k & 7) == 0)
+                g2_fifo_wait();
+            bad += r[k] != w[k];
+        }
+        rr_log("rr: VAB body %lu bytes -> %lu bytes of PCM at %06lX; read back, %lu words of %lu differ\n",
+               (unsigned long) off, (unsigned long) (dst - SND_BASE), (unsigned long) SND_BASE, (unsigned long) bad,
+               (unsigned long) (s->len / 2));
+    }
     return 0;
 }
 
