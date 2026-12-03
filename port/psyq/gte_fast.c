@@ -103,10 +103,27 @@ static inline __attribute__((always_inline)) void rtp_dq(u32 n)
 /* The common case of a vertex, in 32 bits: lm = 0, IR1-2 within 16 bits, 0 <= Z <= 0x7FFF, H < 2 * SZ3, OFX and OFY
  * within 2^25 and RTP_32 (then N * IR + OF stays within 31 bits), SX and SY on screen: nothing saturates, no FLAG
  * bit changes. The callers check sf, gte_rtp_ok, gte_of_small and lm. */
-#define RTP_MAC(vx, vy, vz)                                                       \
-    m1 = gte.TRX + ((gte.RT[0] * (vx) + gte.RT[1] * (vy) + gte.RT[2] * (vz)) >> 12); \
-    m2 = gte.TRY + ((gte.RT[3] * (vx) + gte.RT[4] * (vy) + gte.RT[5] * (vz)) >> 12); \
-    m3 = gte.TRZ + ((gte.RT[6] * (vx) + gte.RT[7] * (vy) + gte.RT[8] * (vz)) >> 12)
+/* a[0] * b[0] + a[1] * b[1] + a[2] * b[2] of two rows of three s16 (a row of RT and a vertex). On the SH-4, three
+ * mac.w, which read both operands from memory and accumulate the products: no loads into registers, one instruction
+ * per product (the sum is within 2^31 when gte_rtp_ok: in 32-bit saturation mode or not, the same MACL). */
+static inline __attribute__((always_inline)) s32 dot3(const s16 *a, const s16 *b)
+{
+#ifdef __sh__
+    s32 r;
+    __asm__("clrmac" "\n\t" "mac.w @%1+,@%2+" "\n\t" "mac.w @%1+,@%2+" "\n\t" "mac.w @%1+,@%2+" "\n\t" "sts macl,%0"
+            : "=r"(r), "+r"(a), "+r"(b)
+            : "m"(*(const s16 (*)[3])a), "m"(*(const s16 (*)[3])b)
+            : "mach", "macl");
+    return r;
+#else
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+#endif
+}
+
+#define RTP_MAC(v)                       \
+    m1 = gte.TRX + (dot3(&gte.RT[0], (v)) >> 12); \
+    m2 = gte.TRY + (dot3(&gte.RT[3], (v)) >> 12); \
+    m3 = gte.TRZ + (dot3(&gte.RT[6], (v)) >> 12)
 #define RTP_COMMON(h) \
     (((u32)(m1 + 0x8000) | (u32)(m2 + 0x8000)) < 0x10000u && (u32)m3 < 0x8000u && (h) < (u32)m3 * 2)
 /* N * IR + OF within 31 bits: N below 0xFC00 (the vertex farther than H) with IR within 16 bits, or IR within
@@ -117,7 +134,7 @@ static inline __attribute__((always_inline)) void rtp_dq(u32 n)
  * MAC flag), and TR * 0x1000 + S >> 12 is exactly TR + (S >> 12). Then, in registers, the common case above, or the
  * general one with the flags gathered in a register and stored once. Anything else (sf = 0, a large matrix or
  * translation) goes to rr-decomp's code, rtp_exact. */
-static __attribute__((noinline)) void rtp(s16 vx, s16 vy, s16 vz, int sf, int lm, int last)
+static __attribute__((noinline)) void rtp(const s16 *v, int sf, int lm, int last)
 {
     s32 m1, m2, m3, x, y, lo, ir1, ir2, ir3;
     u32 h, n, sz, f;
@@ -125,10 +142,10 @@ static __attribute__((noinline)) void rtp(s16 vx, s16 vy, s16 vz, int sf, int lm
 
     RTP_COUNT(rr_gte_rtp_n);
     if (!sf || !gte_rtp_ok) {
-        rtp_exact(vx, vy, vz, sf, lm, last);
+        rtp_exact(v[0], v[1], v[2], sf, lm, last);
         return;
     }
-    RTP_MAC(vx, vy, vz);
+    RTP_MAC(v);
     h = gte.H;
     if (!lm && gte_of_small && RTP_COMMON(h)) {
         n = rtp_div(h, (u32)m3);
@@ -201,7 +218,7 @@ static __attribute__((noinline)) void rtpt(int sf, int lm)
 
     if (sf && !lm && gte_rtp_ok && gte_of_small) {
         for (; j < 3; j++) {
-            RTP_MAC(v[j * 3], v[j * 3 + 1], v[j * 3 + 2]);
+            RTP_MAC(v + j * 3);
             if (!RTP_COMMON(h))
                 break;
             n = rtp_div(h, (u32)m3);
@@ -236,7 +253,7 @@ static __attribute__((noinline)) void rtpt(int sf, int lm)
         }
     }
     for (; j < 3; j++)
-        rtp(v[j * 3], v[j * 3 + 1], v[j * 3 + 2], sf, lm, j == 2);
+        rtp(v + j * 3, sf, lm, j == 2);
 }
 #undef RTP_MAC
 #undef RTP_COMMON

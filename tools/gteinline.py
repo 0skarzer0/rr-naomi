@@ -49,7 +49,7 @@ for fn in ("rtp", "interp_far"):
     c, n = re.subn(r"^static void %s\(" % fn, "static __attribute__((noinline, cold)) void %s_exact(" % fn, c, flags=re.M)
     assert n == 1, f"gte.c: {fn} not found"
 c = c.replace("GTE gte;", "GTE gte;\nstatic int gte_rt_small;\nstatic inline void gte_rt_check(int);\n"
-              "static void rtp(s16, s16, s16, int, int, int);\nstatic void interp_far(int, int, s32, s32, s32);", 1)
+              "static void rtp(const s16 *, int, int, int);\nstatic void interp_far(int, int, s32, s32, s32);", 1)
 RT = "if (reg < 5) { gte.RT[reg * 2] = lo; if (reg * 2 + 1 < 9) gte.RT[reg * 2 + 1] = hi; return; }"
 assert c.count(RT) == 1, "gte_write_ctrl: rotation matrix store not found"
 c = c.replace(RT, RT.replace("return; }", "gte_rt_check(reg); return; }"))
@@ -69,6 +69,10 @@ c, n = RTPT.subn("case 0x30: rtpt(sf, lm);", c)
 assert n == 1, "gte_command: RTPT not found"
 CMD = INL + "void gte_command(u32 code)"
 assert c.count(CMD) == 1, "gte_command not found"
+# RTPS: rtp with the vertex's address (gte_fast.c reads it with mac.w).
+RTPS = "case 0x01: rtp(gte.VX0, gte.VY0, gte.VZ0, sf, lm, 1); break;"
+assert c.count(RTPS) == 1, "gte_command: RTPS not found"
+c = c.replace(RTPS, "case 0x01: rtp(&gte.VX0, sf, lm, 1); break;")
 c = c.replace(CMD, "/* ---- port/psyq/gte_fast.c ---- */\n" + fast + "\n" + CMD)
 c = c.replace('#include "gte.h"', "/* included by gte.h (tools/gteinline.py) */")
 
