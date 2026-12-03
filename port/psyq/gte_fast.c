@@ -13,39 +13,60 @@
  * Inserted by tools/gteinline.py into gte_impl.c before gte_command (it uses its helpers and the gte registers).
  */
 
+#define FITS(v, lim) ((u32)((v) + (lim)) < 2u * (u32)(lim))   /* -lim <= v < lim */
+
 /* gte_rt_small: 1 when every entry of the rotation matrix is within +-0x4000 (then each RT*V product is within 2^29
- * and the sum of three within 2^31); gte_rt_big has a bit per entry beyond that. gte_write_ctrl calls gte_rt_check
- * with the register it wrote (two entries of RT; the only way the code sets RT). */
+ * and the sum of three within 2^31); gte_rt_big has a bit per entry beyond that. gte_rtp_ok: that, and the
+ * translation within 2^30 (rtp's 32-bit sums); gte_of_small: OFX and OFY within 2^25 (rtp's 32-bit SX, SY).
+ * gte_write_ctrl keeps them: gte_rt_check with the RT register it wrote (two entries), gte_ok_update after TR or OF
+ * (the only way the code sets them). */
 static u32 gte_rt_big;
+static int gte_rtp_ok, gte_of_small;
+static u8 rtp_clz8[256];             /* leading zeros of a byte (of 1..255), for rtp_div */
+static int rtp_ready;
+
+static void rtp_init(void)
+{
+    int i;
+    if (!unr_ready) unr_init();      /* rtp_div uses the same table as gte_divide, which fills it on first use */
+    for (i = 1; i < 256; i++) {
+        int z = 0;
+        while (!((i << z) & 0x80)) z++;
+        rtp_clz8[i] = (u8)z;
+    }
+    rtp_ready = 1;
+}
+
+static inline __attribute__((always_inline)) void gte_ok_update(void)
+{
+    gte_rtp_ok = gte_rt_small && FITS(gte.TRX, 0x40000000) && FITS(gte.TRY, 0x40000000) && FITS(gte.TRZ, 0x40000000);
+    gte_of_small = FITS(gte.OFX, 0x2000000) && FITS(gte.OFY, 0x2000000);
+}
 
 static inline __attribute__((always_inline)) void gte_rt_check(int reg)
 {
     int i = reg * 2;
     u32 m = gte_rt_big & ~(3u << i);
-    if (!unr_ready) unr_init();   /* for rtp's own division, which does not check */
+    if (!rtp_ready) rtp_init();
     if ((u32)(gte.RT[i] + 0x4000) > 0x8000u) m |= 1u << i;
     if (i + 1 < 9 && (u32)(gte.RT[i + 1] + 0x4000) > 0x8000u) m |= 2u << i;
     gte_rt_big = m;
     gte_rt_small = m == 0;
+    gte_ok_update();
 }
 
-static void gte_rt_check_all(void)   /* (the test program, after setting RT by hand) */
+static void gte_rt_check_all(void)   /* (the test program, after setting RT, TR and OF by hand) */
 {
     int r;
     for (r = 0; r < 5; r++)
         gte_rt_check(r);
 }
 
-#define FITS(v, lim) ((u32)((v) + (lim)) < 2u * (u32)(lim))   /* -lim <= v < lim */
-
 /* gte_divide without its checks: h < 2 * sz (so sz > 0), the same table and steps. */
 static inline __attribute__((always_inline)) u32 rtp_div(u32 h, u32 sz)
 {
-    u32 n, d, u, z = 0, t = sz;
-    if (t < 0x100) { z += 8; t <<= 8; }
-    if (t < 0x1000) { z += 4; t <<= 4; }
-    if (t < 0x4000) { z += 2; t <<= 2; }
-    if (t < 0x8000) z += 1;
+    u32 n, d, u, z;
+    z = sz >> 8 ? rtp_clz8[sz >> 8] : 8 + rtp_clz8[sz];   /* leading zeros of sz as a 16-bit number */
     n = h << z;
     d = sz << z;
     u = unr_table[(d - 0x7FC0) >> 7] + 0x101;
@@ -62,12 +83,37 @@ u32 rr_gte_rtp_n, rr_gte_rtp_slow;   /* calls, and those that took the general p
 #define RTP_COUNT(v) ((void) 0)
 #endif
 
-/* sf = 1 (results >> 12), small matrix, translations within 2^30: the 44-bit sums stay below 2^43 (no MAC flag), and
- * TR * 0x1000 + S >> 12 is exactly TR + (S >> 12). Then, in registers:
- *  - the common case (lm = 0, nothing saturates or overflows: IR1-3 within 16 bits, 0 <= Z <= 0x7FFF, H < 2 * SZ3,
- *    SX and SY on screen): no FLAG bit changes, and MAC0 needs no check;
- *  - otherwise the general case, with the flags gathered in a register and stored once.
- * Anything else (sf = 0, a large matrix or translation) goes to rr-decomp's code, rtp_exact. */
+/* The end of a vertex with DQ (RTPS, the last of RTPT): the depth cue. 32-bit when DQA and DQB are small enough for
+ * N * DQA + DQB to stay within 31 bits (no MAC0 flag then). */
+static inline __attribute__((always_inline)) void rtp_dq(u32 n)
+{
+    s32 a = gte.DQA, b = gte.DQB, d;
+    if ((u32)(a + 0x3F00) < 0x7E00u && (u32)(b + 0x2000000) < 0x4000000u) {
+        d = (s32)n * a + b;
+        gte.MAC0 = d;
+        d >>= 12;
+    } else {
+        s64 dq = (s64)(s32)n * a + b;
+        gte.MAC0 = mac0(dq);
+        d = (s32)(dq >> 12);
+    }
+    gte.IR0 = sat_ir0(d);
+}
+
+/* The common case of a vertex, in 32 bits: lm = 0, IR1-2 within +-0x3F00, 0 <= Z <= 0x7FFF, H < 2 * SZ3, OFX and OFY
+ * within 2^25 (so N * IR + OF stays within 31 bits), SX and SY on screen: nothing saturates, no FLAG bit changes.
+ * 1 with *sx, *sy and *n set when it is; the caller has checked sf, gte_rtp_ok, gte_of_small and lm. */
+#define RTP_MAC(vx, vy, vz)                                                       \
+    m1 = gte.TRX + ((gte.RT[0] * (vx) + gte.RT[1] * (vy) + gte.RT[2] * (vz)) >> 12); \
+    m2 = gte.TRY + ((gte.RT[3] * (vx) + gte.RT[4] * (vy) + gte.RT[5] * (vz)) >> 12); \
+    m3 = gte.TRZ + ((gte.RT[6] * (vx) + gte.RT[7] * (vy) + gte.RT[8] * (vz)) >> 12)
+#define RTP_COMMON(h) \
+    (((u32)(m1 + 0x3F00) | (u32)(m2 + 0x3F00)) < 0x7E00u && (u32)m3 < 0x8000u && (h) < (u32)m3 * 2)
+
+/* sf = 1 (results >> 12), small matrix, translations within 2^30 (gte_rtp_ok): the 44-bit sums stay below 2^43 (no
+ * MAC flag), and TR * 0x1000 + S >> 12 is exactly TR + (S >> 12). Then, in registers, the common case above, or the
+ * general one with the flags gathered in a register and stored once. Anything else (sf = 0, a large matrix or
+ * translation) goes to rr-decomp's code, rtp_exact. */
 static __attribute__((noinline)) void rtp(s16 vx, s16 vy, s16 vz, int sf, int lm, int last)
 {
     s32 m1, m2, m3, x, y, lo, ir1, ir2, ir3;
@@ -75,32 +121,24 @@ static __attribute__((noinline)) void rtp(s16 vx, s16 vy, s16 vz, int sf, int lm
     s64 sx, sy;
 
     RTP_COUNT(rr_gte_rtp_n);
-    if (!sf || !gte_rt_small || !FITS(gte.TRX, 0x40000000) || !FITS(gte.TRY, 0x40000000) ||
-        !FITS(gte.TRZ, 0x40000000)) {
+    if (!sf || !gte_rtp_ok) {
         rtp_exact(vx, vy, vz, sf, lm, last);
         return;
     }
-    m1 = gte.TRX + ((gte.RT[0] * vx + gte.RT[1] * vy + gte.RT[2] * vz) >> 12);
-    m2 = gte.TRY + ((gte.RT[3] * vx + gte.RT[4] * vy + gte.RT[5] * vz) >> 12);
-    m3 = gte.TRZ + ((gte.RT[6] * vx + gte.RT[7] * vy + gte.RT[8] * vz) >> 12);
+    RTP_MAC(vx, vy, vz);
     h = gte.H;
-    if (!lm && ((u32)(m1 + 0x8000) | (u32)(m2 + 0x8000)) < 0x10000u && (u32)m3 < 0x8000u && h < (u32)m3 * 2) {
+    if (!lm && gte_of_small && RTP_COMMON(h)) {
         n = rtp_div(h, (u32)m3);
-        sx = (s64)(s32)n * m1 + gte.OFX;
-        sy = (s64)(s32)n * m2 + gte.OFY;
-        x = (s32)(sx >> 16);
-        y = (s32)(sy >> 16);
-        if (((u32)(x + 0x400) | (u32)(y + 0x400)) < 0x800u) {
+        x = (s32)n * m1 + gte.OFX;
+        y = (s32)n * m2 + gte.OFY;
+        if ((((u32)((x >> 16) + 0x400)) | ((u32)((y >> 16) + 0x400))) < 0x800u) {
             gte.MAC1 = m1; gte.MAC2 = m2; gte.MAC3 = m3;
             gte.IR1 = (s16)m1; gte.IR2 = (s16)m2; gte.IR3 = (s16)m3;
             push_sz((u16)m3);
-            push_sxy((s16)x, (s16)y);
-            gte.MAC0 = (s32)sy;              /* within 2^26: SY is on screen */
-            if (last) {
-                s64 dq = (s64)(s32)n * gte.DQA + gte.DQB;
-                gte.MAC0 = mac0(dq);
-                gte.IR0 = sat_ir0((s32)(dq >> 12));
-            }
+            push_sxy((s16)(x >> 16), (s16)(y >> 16));
+            gte.MAC0 = y;
+            if (last)
+                rtp_dq(n);
             return;
         }
     }
@@ -128,12 +166,62 @@ static __attribute__((noinline)) void rtp(s16 vx, s16 vy, s16 vz, int sf, int lm
     push_sxy((s16)x, (s16)y);
     gte.MAC0 = (s32)sy;
     gte.FLAG |= f;
-    if (last) {
-        s64 dq = (s64)(s32)n * gte.DQA + gte.DQB;
-        gte.MAC0 = mac0(dq);
-        gte.IR0 = sat_ir0((s32)(dq >> 12));
-    }
+    if (last)
+        rtp_dq(n);
 }
+
+/* RTPT: while the vertices are the common case, worked out in registers; when all three are, the stacks are written
+ * once (SZ0 = the old SZ3, SZ1-3, SXY0-2) with MAC1-3, IR1-3 and MAC0 of the last, as three rtp calls leave them.
+ * From the first vertex that is not on, rtp itself, after pushing the ones before as rtp would have (they changed
+ * no flag, and each rtp sets MAC, IR and MAC0 again). */
+static __attribute__((noinline)) void rtpt(int sf, int lm)
+{
+    s32 m1 = 0, m2 = 0, m3 = 0, x, y = 0, sx[3], sy[3], sz[3];
+    u32 h = gte.H, n = 0;
+    int j = 0, k;
+    const s16 *v = &gte.VX0;
+
+    if (sf && !lm && gte_rtp_ok && gte_of_small) {
+        for (; j < 3; j++) {
+            RTP_MAC(v[j * 3], v[j * 3 + 1], v[j * 3 + 2]);
+            if (!RTP_COMMON(h))
+                break;
+            n = rtp_div(h, (u32)m3);
+            x = (s32)n * m1 + gte.OFX;
+            y = (s32)n * m2 + gte.OFY;
+            sx[j] = x >> 16;
+            sy[j] = y >> 16;
+            if (((u32)(sx[j] + 0x400) | (u32)(sy[j] + 0x400)) >= 0x800u)
+                break;
+            sz[j] = m3;
+        }
+        if (j == 3) {
+#ifdef RR_PROF
+            rr_gte_rtp_n += 3;
+#endif
+            gte.SZ0 = gte.SZ3; gte.SZ1 = (u16)sz[0]; gte.SZ2 = (u16)sz[1]; gte.SZ3 = (u16)sz[2];
+            gte.SX0 = (s16)sx[0]; gte.SY0 = (s16)sy[0];
+            gte.SX1 = (s16)sx[1]; gte.SY1 = (s16)sy[1];
+            gte.SX2 = (s16)sx[2]; gte.SY2 = (s16)sy[2];
+            gte.MAC1 = m1; gte.MAC2 = m2; gte.MAC3 = m3;
+            gte.IR1 = (s16)m1; gte.IR2 = (s16)m2; gte.IR3 = (s16)m3;
+            gte.MAC0 = y;
+            rtp_dq(n);
+            return;
+        }
+        for (k = 0; k < j; k++) {
+#ifdef RR_PROF
+            rr_gte_rtp_n++;
+#endif
+            push_sz((u16)sz[k]);
+            push_sxy((s16)sx[k], (s16)sy[k]);
+        }
+    }
+    for (; j < 3; j++)
+        rtp(v[j * 3], v[j * 3 + 1], v[j * 3 + 2], sf, lm, j == 2);
+}
+#undef RTP_MAC
+#undef RTP_COMMON
 
 /* interp_far (the depth cue / fog of DPCS, DPCT, INTPL, DCPL, CDP...), as rtp: sf = 1, far colour within 2^18
  * (FC << 12 within 2^30), inputs within 2^30 (DPCS: colour << 16; INTPL: IR << 12; DCPL, CDP: colour x IR << 4):
@@ -178,4 +266,23 @@ static __attribute__((noinline)) void interp_far(int sf, int lm, s32 r, s32 g, s
     }
     gte.FLAG |= f;
 }
+#ifdef RR_PROF
+/* rr_prof.c times this at start-up: n calls of rtpt on typical vertices, the code and data in the caches (what one
+ * costs by itself, against its share of the profile). */
+void rr_gte_bench(int n)
+{
+    int i;
+    GTE save = gte;
+    for (i = 0; i < 9; i++) gte.RT[i] = (s16)((i % 4) ? 0x123 : 0xF00);
+    gte_rt_check_all();
+    gte.TRX = 100; gte.TRY = -50; gte.TRZ = 3000; gte.H = 0x140; gte.OFX = 160 << 16; gte.OFY = 120 << 16;
+    for (i = 0; i < n; i++) {
+        gte.VX0 = (s16)(i & 0x3FF); gte.VY0 = (s16)(0x100 - (i & 0xFF)); gte.VZ0 = 0x200;
+        gte.VX1 = (s16)(i & 0x1FF); gte.VY1 = 0x80; gte.VZ1 = (s16)(0x100 + (i & 0xFF));
+        gte.VX2 = -0x40; gte.VY2 = (s16)(i & 0x7F); gte.VZ2 = 0x300;
+        rtpt(1, 0);
+    }
+    gte = save;
+}
+#endif
 #undef FITS

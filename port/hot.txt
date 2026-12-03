@@ -2,6 +2,8 @@
 # the ones that take a frame's time do not throw each other out of the SH-4's instruction cache (8 KB, direct
 # mapped: two functions 8 KB apart share its lines). From the board's sampling profile (RR_PROF=1), the attract
 # demo; together about 8 KB. One name per line, as the section is named (no leading underscore).
+rtpt
+rtpt.constprop.0
 rtp
 rtp.constprop.0
 interp_far
@@ -17,5 +19,3 @@ psx_func_8004006C
 psx_AddPrim
 AddPrim
 func_80043B3C
-func_800267E4
-func_8003446C

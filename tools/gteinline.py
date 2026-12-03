@@ -55,6 +55,11 @@ assert c.count(RT) == 1, "gte_write_ctrl: rotation matrix store not found"
 c = c.replace(RT, RT.replace("return; }", "gte_rt_check(reg); return; }"))
 fast = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "port", "psyq", "gte_fast.c"),
             encoding="utf-8").read()
+# RTPT: the three vertices in one call (rtpt, gte_fast.c), the stacks written once in the common case.
+RTPT = re.compile(r"case 0x30:\s*rtp\(gte\.VX0, gte\.VY0, gte\.VZ0, sf, lm, 0\);\s*"
+                  r"rtp\(gte\.VX1, gte\.VY1, gte\.VZ1, sf, lm, 0\);\s*rtp\(gte\.VX2, gte\.VY2, gte\.VZ2, sf, lm, 1\);")
+c, n = RTPT.subn("case 0x30: rtpt(sf, lm);", c)
+assert n == 1, "gte_command: RTPT not found"
 CMD = INL + "void gte_command(u32 code)"
 assert c.count(CMD) == 1, "gte_command not found"
 c = c.replace(CMD, "/* ---- port/psyq/gte_fast.c ---- */\n" + fast + "\n" + CMD)

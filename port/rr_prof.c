@@ -68,6 +68,29 @@ void rr_prof_init(void)
     perf_cntr_clear(PRFC1);
     perf_cntr_start(PRFC1, pmc[0].ev, PMCR_COUNT_CPU_CYCLES);
     perf_cntr_stop(PRFC1);
+    {
+        extern void rr_gte_bench(int n);
+        uint64_t c0;
+        unsigned k;
+        static const perf_cntr_event_t ev[] = { PMCR_ELAPSED_TIME_MODE, PMCR_INSTRUCTION_ISSUED_MODE,
+            PMCR_PIPELINE_FREEZE_BY_ICACHE_MISS_MODE, PMCR_PIPELINE_FREEZE_BY_DCACHE_MISS_MODE,
+            PMCR_PIPELINE_FREEZE_BY_CPU_REGISTER_MODE, PMCR_PIPELINE_FREEZE_BY_BRANCH_MODE };
+        static const char *name[] = { "cycles", "instructions", "icache-stall", "dcache-stall", "register-stall",
+            "branch-stall" };
+        for (k = 0; k < sizeof ev / sizeof ev[0]; k++) {
+            perf_cntr_stop(PRFC1);
+            perf_cntr_clear(PRFC1);
+            perf_cntr_start(PRFC1, ev[k], PMCR_COUNT_CPU_CYCLES);
+            rr_gte_bench(100);
+            c0 = perf_cntr_count(PRFC1);
+            rr_gte_bench(10000);
+            rr_log("rr: rtpt alone, %s %lu a call\n", name[k], (unsigned long) ((perf_cntr_count(PRFC1) - c0) / 10000));
+        }
+        perf_cntr_stop(PRFC1);
+        perf_cntr_clear(PRFC1);
+        perf_cntr_start(PRFC1, pmc[0].ev, PMCR_COUNT_CPU_CYCLES);
+        perf_cntr_stop(PRFC1);
+    }
     wdt_enable_timer(0, 1013, 15, sample, NULL);
     rr_log("rr: profile ring at %p, %d samples\n", (void *) rr_prof_ring, RR_PROF_N);
 }
