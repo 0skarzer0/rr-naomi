@@ -396,6 +396,9 @@ u32 rr_subdiv(u32 a0, u32 a1, u32 a2, u32 a3)
     u32 sz[4], ot, idx, *o;
     int i, out;
 
+#ifdef RR_NOWHOLE
+    goto orig;                      /* (to compare: every face through the routine) */
+#endif
     if (rr_nquads >= RR_QUADS)
         goto orig;
     gte.VX0 = v[0]; gte.VY0 = v[1]; gte.VZ0 = v[2];

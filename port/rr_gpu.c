@@ -14,6 +14,7 @@
  *    (clamped, so over-bright texels are lost).
  */
 #include <kos.h>
+#include <math.h>
 #include <dc/pvr.h>
 #include <string.h>
 #include "rr.h"
@@ -253,6 +254,93 @@ load:
     return direct[i].mem;
 }
 
+/* The texture window (GP0 E2): u' = (u & ~mask) | (offset & mask), and the same for v. The game repeats a tile of a
+ * page across a large polygon with it (the stands, the buildings' windows). The tile, CLUT applied, becomes a
+ * texture of its own, as large as the tile (a power of 2: the mask is the high bits), that the PowerVR repeats: the
+ * polygon's u and v are divided by the tile's size instead of 256. */
+#define NWIN 32
+static struct { pvr_ptr_t mem; int tpage, w, h, size; u16 clut; u32 tw, version, used; int valid; } win[NWIN];
+static u32 draw_tw;                       /* E2's 20 bits: 0, no window */
+static int win_w, win_h;                  /* the size of the texture get_window returned */
+
+static int tile_size(int mask)            /* mask in 8-pixel units -> the tile's size in pixels */
+{
+    int m = (mask & 31) << 3;             /* the masked bits, from the top: 0x10 -> 128, 0x1C -> 32 */
+    return m ? m & -m : 256;
+}
+
+static pvr_ptr_t get_window(int tpage, u16 clut, u32 tw)
+{
+    int px = tpage & 15, py = (tpage >> 4) & 1, d = (tpage >> 7) & 3, i, best = 0, x, y;
+    int cx = (clut & 0x3F) * 16, cy = (clut >> 6) & 511;
+    int mx = (int) (tw & 31), my = (int) ((tw >> 5) & 31), ox = (int) ((tw >> 10) & 31), oy = (int) ((tw >> 15) & 31);
+    int w = tile_size(mx), h = tile_size(my), x0 = (ox & mx) << 3, y0 = (oy & my) << 3;
+    u32 ver = page_ver(py, px, d == 3 ? 2 : d) * 31 + (d < 2 ? page_version[cy >> 8][cx >> 6] : 0);
+    u16 pal[256];
+
+    if (d == 3)
+        d = 2;
+    win_w = w;
+    win_h = h;
+    direct_clock++;
+    for (i = 0; i < NWIN; i++) {
+        if (win[i].valid && win[i].tpage == (tpage & 0x19F) && win[i].tw == tw && (d == 2 || win[i].clut == clut)) {
+            best = i;
+            if (win[i].version == ver) {
+                win[i].used = direct_clock;
+                return win[i].mem;
+            }
+            goto load;
+        }
+        if (win[i].used < win[best].used)
+            best = i;
+    }
+load:
+    i = best;
+    stat_conv++;
+    if (win[i].mem && win[i].size < w * h * 2) {
+        pvr_mem_free(win[i].mem);
+        win[i].mem = NULL;
+    }
+    if (win[i].mem == NULL) {
+        if ((win[i].mem = pvr_mem_malloc((size_t) (w * h * 2))) == NULL)
+            return NULL;
+        win[i].size = w * h * 2;
+    }
+    if (d < 2)
+        for (x = 0; x < (d == 0 ? 16 : 256); x++) {
+            u16 c = vram[cy][(cx + x) & 1023];
+            pal[x] = c == 0 ? 0 : (u16) (0x8000 | ((c & 0x1F) << 10) | (c & 0x3E0) | ((c >> 10) & 0x1F));
+        }
+    for (y = 0; y < h; y++) {
+        const u16 *row = &vram[py * 256 + ((y0 + y) & 255)][px * 64];
+        u16 *o = (u16 *) conv + y * w;
+        for (x = 0; x < w; x++) {
+            int u = (x0 + x) & 255;
+            u16 c;
+            if (d == 0)
+                c = pal[(((const uint8_t *) row)[u >> 1] >> ((u & 1) * 4)) & 15];
+            else if (d == 1)
+                c = pal[((const uint8_t *) row)[u]];
+            else {
+                c = px * 64 + u < 1024 ? row[u] : 0;
+                c = c == 0 ? 0 : (u16) (0x8000 | ((c & 0x1F) << 10) | (c & 0x3E0) | ((c >> 10) & 0x1F));
+            }
+            o[x] = c;
+        }
+    }
+    pvr_txr_load_ex(conv, win[i].mem, (uint32_t) w, (uint32_t) h, PVR_TXRLOAD_16BPP);
+    win[i].tpage = tpage & 0x19F;
+    win[i].clut = clut;
+    win[i].tw = tw;
+    win[i].w = w;
+    win[i].h = h;
+    win[i].version = ver;
+    win[i].used = direct_clock;
+    win[i].valid = 1;
+    return win[i].mem;
+}
+
 /* ------------------------------------------------------------------------------------------------------------ */
 /* polygon queues, one per PVR list                                                                             */
 
@@ -267,7 +355,7 @@ typedef struct { uint32_t w[8]; } __attribute__((aligned(32))) item_t;
 #define QMAX 4096
 static item_t q_op[QMAX];
 static int n_op, n_tr, q_full;
-static struct { int valid; pvr_ptr_t tex; int fmt; int semi; } last_op, last_tr;
+static struct { int valid; pvr_ptr_t tex; int fmt; int semi; int size; } last_op, last_tr;
 static float cur_z;
 
 typedef struct { float x, y, u, v; u32 argb; } vtx_t;
@@ -277,7 +365,7 @@ extern struct rr_quad { u32 key; uint16_t sz[4]; } rr_quads[];
 extern int rr_nquads;
 extern u32 rr_sub_quads, rr_sub_orig;
 
-static void push_hdr(int tr, pvr_ptr_t tex, int fmt, int semi)
+static void push_hdr(int tr, pvr_ptr_t tex, int fmt, int semi, int tw, int th)
 {
     pvr_poly_cxt_t cxt;
     pvr_poly_hdr_t *h;
@@ -289,7 +377,7 @@ static void push_hdr(int tr, pvr_ptr_t tex, int fmt, int semi)
         return;
     }
     if (tex)
-        pvr_poly_cxt_txr(&cxt, list, fmt | PVR_TXRFMT_TWIDDLED, 256, 256, tex, PVR_FILTER_NONE);
+        pvr_poly_cxt_txr(&cxt, list, fmt | PVR_TXRFMT_TWIDDLED, tw, th, tex, PVR_FILTER_NONE);
     else
         pvr_poly_cxt_col(&cxt, list);
     cxt.gen.shading = PVR_SHADE_GOURAUD;
@@ -326,12 +414,28 @@ static void push_hdr(int tr, pvr_ptr_t tex, int fmt, int semi)
 
 /* One primitive as a strip of 3 or 4 vertices (PlayStation quad order 0,1,2,3 is already a strip). zq: each
  * vertex's z (1/w, a face of rr_subdiv's), or NULL. */
+static int clip_check(void);
+
 static void emit(const vtx_t *v, int n, int textured, int tpage, u16 clut, int semi, const float *zq)
 {
     pvr_ptr_t tex = NULL;
-    int fmt = 0, tr, i, depth = (tpage >> 7) & 3;
+    int fmt = 0, tr, i, depth = (tpage >> 7) & 3, tw = 256, th = 256;
+    float us = 1.0f, vs = 1.0f;
 
-    if (textured) {
+    if (!clip_check())
+        return;
+
+    if (textured && draw_tw) {
+        if ((tex = get_window(tpage, clut, draw_tw)) == NULL)
+            textured = 0;
+        else {
+            fmt = PVR_TXRFMT_ARGB1555;
+            tw = win_w;
+            th = win_h;
+            us = 256.0f / (float) tw;
+            vs = 256.0f / (float) th;
+        }
+    } else if (textured) {
         tex = get_texture(tpage, &fmt);
         if (tex == NULL)
             textured = 0;
@@ -348,12 +452,13 @@ static void emit(const vtx_t *v, int n, int textured, int tpage, u16 clut, int s
     tr = 1;                     /* all in the translucent list, in order (above) */
     {
         __typeof__(last_op) *l = tr ? &last_tr : &last_op;
-        if (!l->valid || l->tex != tex || l->fmt != fmt || l->semi != semi) {
-            push_hdr(tr, tex, fmt, semi);
+        if (!l->valid || l->tex != tex || l->fmt != fmt || l->semi != semi || l->size != tw + th * 4096) {
+            push_hdr(tr, tex, fmt, semi, tw, th);
             l->valid = 1;
             l->tex = tex;
             l->fmt = fmt;
             l->semi = semi;
+            l->size = tw + th * 4096;
         }
     }
     if (!tr && n_op + n > QMAX) {
@@ -367,8 +472,8 @@ static void emit(const vtx_t *v, int n, int textured, int tpage, u16 clut, int s
         pv->x = v[i].x;
         pv->y = v[i].y;
         pv->z = zq ? zq[i] : cur_z;
-        pv->u = v[i].u;
-        pv->v = v[i].v;
+        pv->u = v[i].u * us;
+        pv->v = v[i].v * vs;
         pv->argb = v[i].argb;
         pv->oargb = 0;
         if (tr) {
@@ -381,7 +486,11 @@ static void emit(const vtx_t *v, int n, int textured, int tpage, u16 clut, int s
 /* ------------------------------------------------------------------------------------------------------------ */
 /* GPU state and the OT walk                                                                                    */
 
+/* The frame's place in VRAM (DrawEnv's clip rectangle: the screen) and its drawing offset. E3/E4 inside the OT only
+ * narrow the clip (clip_*, in VRAM coordinates): the letterbox of the start of a race. */
 static int area_x, area_y, area_w = 320, area_h = 240, ofs_x, ofs_y;
+static int clip_x0, clip_y0, clip_x1 = 319, clip_y1 = 239;
+static int bar_on, bar_x0, bar_y0, bar_x1, bar_y1, in_bars;
 static int draw_tpage;                    /* from E1, for sprites */
 static float sx = 2.0f, sy = 2.0f;
 static u32 stat_prims, stat_frames;
@@ -396,6 +505,25 @@ static inline uint64_t t_now(void) { return timer_us_gettime64(); }
 static inline void t_lap(int which) { uint64_t n = t_now(); t_acc[which] += n - t_mark; t_mark = n; }
 
 static inline int sext11(int v) { return (v << 21) >> 21; }
+
+#ifdef RR_GPULOG
+/* (debugging) each new combination of drawing state, once, with the frame it first shows up in */
+static u32 glog_seen[256];
+static int glog_n;
+static int glog_new(u32 sig)
+{
+    int i;
+    for (i = 0; i < glog_n; i++)
+        if (glog_seen[i] == sig)
+            return 0;
+    if (glog_n < 256)
+        glog_seen[glog_n++] = sig;
+    return glog_n < 256;
+}
+#define GLOG(sig, ...) do { if (glog_new(sig)) rr_log(__VA_ARGS__); } while (0)
+#else
+#define GLOG(sig, ...) do { } while (0)
+#endif
 
 static u32 color(u32 c, int textured, int raw, int semi)
 {
@@ -456,6 +584,20 @@ static void do_poly(const u32 *w, int len)
     }
     if (semi == -2)
         semi = (tpage >> 5) & 3;
+    if (z && semi == -1) {
+        /* A whole face beside one the game cut into pieces: the pieces' corners are rounded to the pixel, off the
+         * whole face's straight edge, by up to half a PlayStation pixel; the background showed through there (blue
+         * lines across the road, on the board). Opaque: one screen pixel more on every side covers it unseen. */
+        float cx = (v[0].x + v[1].x + v[2].x + v[3].x) * 0.25f, cy = (v[0].y + v[1].y + v[2].y + v[3].y) * 0.25f;
+        for (i = 0; i < 4; i++) {
+            float dx = v[i].x - cx, dy = v[i].y - cy, d2 = dx * dx + dy * dy;
+            if (d2 > 1.0f) {
+                float k = 1.0f / sqrtf(d2);
+                v[i].x += dx * k;
+                v[i].y += dy * k;
+            }
+        }
+    }
     for (i = 0; i < nv; i++) {
         v[i].argb = color(col[i], tex, raw, semi);
         v[i].u = tex ? ((float) (uv[i] & 0xFF) + 0.0f) / 256.0f : 0;
@@ -546,6 +688,53 @@ static void do_fill(const u32 *w, int len)
     emit(v, 4, 0, 0, 0, -1, NULL);
 }
 
+/* PowerVR has no clip rectangle to the pixel: what is drawn under a narrowed clip is covered afterwards, outside the
+ * clip, with black (the cleared background the PlayStation leaves there), once the clip changes or the OT ends. */
+static void bar(int x0, int y0, int x1, int y1)
+{
+    vtx_t v[4];
+    int i;
+    if (x1 <= x0 || y1 <= y0)
+        return;
+    for (i = 0; i < 4; i++) {
+        v[i].x = (float) ((i & 1) ? x1 : x0) * sx;
+        v[i].y = (float) ((i & 2) ? y1 : y0) * sy;
+        v[i].u = v[i].v = 0;
+        v[i].argb = 0xFF000000;
+    }
+    emit(v, 4, 0, 0, 0, -1, NULL);
+}
+
+static void bars_flush(void)
+{
+    if (!bar_on)
+        return;
+    bar_on = 0;
+    in_bars = 1;
+    bar(0, 0, area_w, bar_y0);
+    bar(0, bar_y1 + 1, area_w, area_h);
+    bar(0, bar_y0, bar_x0, bar_y1 + 1);
+    bar(bar_x1 + 1, bar_y0, area_w, bar_y1 + 1);
+    in_bars = 0;
+}
+
+/* -> 0 when nothing may be drawn (an empty clip) */
+static int clip_check(void)
+{
+    int x0 = clip_x0 - area_x, y0 = clip_y0 - area_y, x1 = clip_x1 - area_x, y1 = clip_y1 - area_y;
+    if (in_bars)
+        return 1;
+    if (x1 < x0 || y1 < y0)
+        return 0;
+    if (bar_on && (bar_x0 != x0 || bar_y0 != y0 || bar_x1 != x1 || bar_y1 != y1))
+        bars_flush();
+    if (!bar_on && (x0 > 0 || y0 > 0 || x1 < area_w - 1 || y1 < area_h - 1)) {
+        bar_on = 1;
+        bar_x0 = x0; bar_y0 = y0; bar_x1 = x1; bar_y1 = y1;
+    }
+    return 1;
+}
+
 static void gp0(const u32 *w, int len)
 {
     while (len > 0) {
@@ -571,13 +760,26 @@ static void gp0(const u32 *w, int len)
         } else if (cmd == 0xE1) {
             draw_tpage = (int) (w[0] & 0xFFF);
         } else if (cmd == 0xE3) {
-            area_x = (int) (w[0] & 0x3FF);
-            area_y = (int) ((w[0] >> 10) & 0x1FF);
+            clip_x0 = (int) (w[0] & 0x3FF);
+            clip_y0 = (int) ((w[0] >> 10) & 0x1FF);
+            GLOG(w[0], "rr: gl E3 %d,%d\n", clip_x0, clip_y0);
+        } else if (cmd == 0xE4) {
+            clip_x1 = (int) (w[0] & 0x3FF);
+            clip_y1 = (int) ((w[0] >> 10) & 0x1FF);
+            GLOG(w[0], "rr: gl E4 %d,%d\n", (int) (w[0] & 0x3FF), (int) ((w[0] >> 10) & 0x1FF));
         } else if (cmd == 0xE5) {
             ofs_x = sext11((int) (w[0] & 0x7FF));
             ofs_y = sext11((int) ((w[0] >> 11) & 0x7FF));
+            GLOG(w[0], "rr: gl E5 %d,%d\n", ofs_x, ofs_y);
         } else if (cmd == 0xA0) {
             used = len;             /* image upload inside the OT: not used by the game */
+            GLOG(0xA0000000u, "rr: gl A0 in OT\n");
+        } else if (cmd == 0xE2) {
+            draw_tw = w[0] & 0xFFFFF;
+            GLOG(w[0], "rr: gl E2 %06lx f%lu\n", (unsigned long) (w[0] & 0xFFFFFF), (unsigned long) stat_frames);
+        } else if (cmd != 0 && cmd != 0xE6) {
+            GLOG(cmd << 24, "rr: gl cmd %02lx %08lx %08lx %08lx len %d\n", (unsigned long) cmd, (unsigned long) w[0],
+                 (unsigned long) (len > 1 ? w[1] : 0), (unsigned long) (len > 2 ? w[2] : 0), len);
         }
         w += used;
         len -= used;
@@ -704,6 +906,7 @@ u32 psx_DrawOTag(ARGS)
             break;
         p = (u32 *) (uintptr_t) (0x8C000000u | next);
     }
+    bars_flush();
     RR_PROF_CONV_ON(0);
     t_lap(T_CONV);
     submit();
@@ -776,9 +979,23 @@ u32 psx_PutDrawEnv(ARGS)
     area_y = r[1];
     if (r[2] > 0) area_w = r[2];
     if (r[3] > 0) area_h = r[3];
+    clip_x0 = area_x;
+    clip_y0 = area_y;
+    clip_x1 = area_x + area_w - 1;
+    clip_y1 = area_y + area_h - 1;
     ofs_x = r[4];
     ofs_y = r[5];
     draw_tpage = *(u16 *) (e + 0x14);
+    {   /* the texture window, RECT at +0xC in pixels -> E2's form */
+        int twx = r[6], twy = r[7], tww = r[8], twh = r[9];
+        u32 mx = tww > 0 && tww < 256 ? (u32) ((256 - tww) >> 3) & 31 : 0, my = twh > 0 && twh < 256 ? (u32) ((256 - twh) >> 3) & 31 : 0;
+        draw_tw = mx | my << 5 | (u32) ((twx >> 3) & 31) << 10 | (u32) ((twy >> 3) & 31) << 15;
+        if (!mx && !my)
+            draw_tw = 0;
+    }
+    GLOG(0x10000000u ^ (u32) (r[0] | r[1] << 10 | r[3] << 20) ^ (u32) (r[2] << 7) ^ (u32) (r[4] * 977 + r[5] * 31337),
+         "rr: gl f%lu DrawEnv clip %d,%d %dx%d ofs %d,%d isbg %d %02x%02x%02x dtd %d dfe %d\n",
+         (unsigned long) stat_frames, r[0], r[1], r[2], r[3], r[4], r[5], e[0x18], e[0x19], e[0x1A], e[0x1B], e[0x16], e[0x17]);
     sx = 640.0f / (float) area_w;
     sy = 480.0f / (float) area_h;
     if (e[0x18])
@@ -786,7 +1003,17 @@ u32 psx_PutDrawEnv(ARGS)
     return a0;
 }
 
-u32 psx_PutDispEnv(ARGS) { UNUSED; return a0; }
+u32 psx_PutDispEnv(ARGS)
+{
+#ifdef RR_GPULOG
+    s16 *r = rr_ptr(a0);
+    GLOG(0x20000000u ^ (u32) (r[0] | r[1] << 10 | r[3] << 20) ^ (u32) (r[4] * 977 + r[5] * 31337 + r[6] * 7 + r[7] * 101),
+         "rr: gl f%lu DispEnv disp %d,%d %dx%d screen %d,%d %dx%d\n", (unsigned long) stat_frames, r[0], r[1], r[2], r[3],
+         r[4], r[5], r[6], r[7]);
+#endif
+    UNUSED;
+    return a0;
+}
 u32 psx_SetVideoMode(ARGS) { UNUSED; return 0; }          /* ResetGraph(3) in main */
 u32 psx_func_80045750(ARGS) { UNUSED; return 0; }        /* SetDispMask */
 u32 psx_func_80045790(ARGS) { UNUSED; return 0; }        /* DrawSync */

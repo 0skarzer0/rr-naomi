@@ -123,10 +123,26 @@
   - Placa, demo: juego 10,9-17,4 ms, conversión 2,7-4,1 ms (antes 17,8-25,5 y 4,2-6,2): **30,0 cuadros/s en todas
     las ventanas de carrera** (medido con el reloj de la música; 60 en menús). Flycast: carrera, menús, marcador y
     pausa se ven bien.
+- 2026-12-03, fallos que el usuario fotografió en el mueble (comparados con un vídeo de la PlayStation):
+  - **Negro detrás del coche en la cámara de salida**: el juego hace un "letterbox" que se abre desde el centro
+    estrechando el área de dibujo dentro de la OT (GP0 E3/E4). `rr_gpu.c` movía la imagen al origen de esa área (la
+    escena salía arriba y el resto negro). Ahora E3/E4 solo recortan: la posición sale siempre del DrawEnv del cuadro,
+    y lo dibujado con el recorte estrechado se tapa luego por fuera con negro (la PowerVR no recorta al píxel).
+  - **Gradas, edificios rosas o blancos**: la ventana de texturas (GP0 E2), que se ignoraba. El juego repite con ella
+    un trozo de una página (128x32, 32x32...) por polígonos grandes. Cada trozo, con su CLUT aplicada, es ahora una
+    textura de su tamaño (caché de 32) que la PowerVR repite: u y v se dividen por el tamaño del trozo. Flycast: las
+    gradas salen con público, como en la PlayStation.
+  - **Líneas azules en la carretera**: no salen en Flycast. Lo probable: grietas donde una cara entera toca una que el
+    juego trocea (sus esquinas van redondeadas al píxel, hasta medio píxel fuera del borde recto). Las caras enteras
+    opacas crecen un píxel de pantalla por cada lado.
+  - `RR_PORTDEFS="-DRR_GPULOG"` (en `build_rr.sh`) registra cada estado nuevo de dibujo (DrawEnv, DispEnv, E2-E5,
+    órdenes desconocidas) una sola vez.
+  - Placa, demo: sigue a 30 cuadros/s (en carrera sobra de 1,5 a 8 ms por cuadro esperando el VSync).
 
 ## Siguiente
 
-1. Colores y transparencias contra capturas de la PlayStation; la pantalla gigante de la salida (sale en magenta:
-   la imagen que el juego copia en VRAM con `StoreImage`/`LoadImage`).
-2. Que el usuario vea en el mueble las texturas con perspectiva (caras enteras) y las marchas con la palanca.
-3. Tarjeta de memoria (récords), si el usuario la quiere.
+1. Que el usuario confirme en el mueble la salida, las gradas, los edificios, las líneas azules y el recuadro verde
+   de arriba (este no lo he visto en Flycast; quizá era también la ventana de texturas).
+2. La pantalla gigante del edificio de la salida (el galaxian, en magenta según el usuario): comprobar si la
+   ventana de texturas lo arregla; si no, es la imagen que el juego copia en VRAM.
+3. Tarjeta de memoria (récords) y extras desbloqueados, si el usuario los quiere.
