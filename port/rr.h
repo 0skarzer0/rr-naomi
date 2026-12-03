@@ -46,9 +46,16 @@ void rr_prof_init(void);
 extern volatile int rr_prof_on;
 void rr_prof_set(int on);
 void rr_prof_report(unsigned frames);
+#ifdef RR_PROF_CONV                 /* RR_PROF_CONV=1: the samples and counters cover DrawOTag's walk of the OT instead */
+#define RR_PROF_ON(v) ((void) 0)
+#define RR_PROF_CONV_ON(v) rr_prof_set(v)
+#else
 #define RR_PROF_ON(v) rr_prof_set(v)
+#define RR_PROF_CONV_ON(v) ((void) 0)
+#endif
 #else
 #define RR_PROF_ON(v) ((void) 0)
+#define RR_PROF_CONV_ON(v) ((void) 0)
 #endif
 
 /* rr_pad.c: called on every vblank */

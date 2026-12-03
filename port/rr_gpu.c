@@ -129,10 +129,16 @@ static uint8_t pal_kind[NBANK];           /* 0 free, 4 = 4-bit, 8 = start of an 
 static int pal_overflow;
 static u32 stat_conv, stat_clut4, stat_clut8, stat_direct;
 
+/* CLUT -> bank + 1 of the frame (0 unknown), [0] 4-bit, [1] 8-bit: a hint before the search of the 64 banks, which
+ * every textured polygon made (a tenth of the walk of the OT). */
+static uint8_t pal_hint[2][256];
+#define PAL_HASH(clut) (((clut) ^ ((clut) >> 8)) & 255)
+
 static void pal_reset(void)
 {
     memset(pal_clut, 0xFF, sizeof(pal_clut));
     memset(pal_kind, 0, sizeof(pal_kind));
+    memset(pal_hint, 0, sizeof(pal_hint));
 }
 
 static void pal_load(int bank, u16 clut, int n)
@@ -149,22 +155,34 @@ static void pal_load(int bank, u16 clut, int n)
 static int pal_get(u16 clut, int depth)
 {
     int b;
+    uint8_t *hint = &pal_hint[depth != 0][PAL_HASH(clut)];
+
+    if (*hint) {
+        b = *hint - 1;
+        if (pal_clut[b] == clut && pal_kind[b] == (depth == 0 ? 4 : 8))
+            return depth == 0 ? PVR_TXRFMT_4BPP_PAL(b) : PVR_TXRFMT_8BPP_PAL(b / 16);
+    }
     if (depth == 0) {
         for (b = 0; b < NBANK; b++)
-            if (pal_kind[b] == 4 && pal_clut[b] == clut)
+            if (pal_kind[b] == 4 && pal_clut[b] == clut) {
+                *hint = (uint8_t) (b + 1);
                 return PVR_TXRFMT_4BPP_PAL(b);
+            }
         for (b = 0; b < NBANK; b++)
             if (pal_kind[b] == 0) {
                 pal_kind[b] = 4;
                 pal_clut[b] = clut;
                 stat_clut4++;
                 pal_load(b, clut, 16);
+                *hint = (uint8_t) (b + 1);
                 return PVR_TXRFMT_4BPP_PAL(b);
             }
     } else {
         for (b = 0; b < NBANK; b += 16)
-            if (pal_kind[b] == 8 && pal_clut[b] == clut)
+            if (pal_kind[b] == 8 && pal_clut[b] == clut) {
+                *hint = (uint8_t) (b + 1);
                 return PVR_TXRFMT_8BPP_PAL(b / 16);
+            }
         for (b = NBANK - 16; b >= 0; b -= 16) {     /* 8-bit blocks from the top, 4-bit banks from the bottom */
             int i, free = 1;
             for (i = 0; i < 16; i++)
@@ -238,9 +256,13 @@ load:
 /* ------------------------------------------------------------------------------------------------------------ */
 /* polygon queues, one per PVR list                                                                             */
 
+/* The translucent list (nearly all of a frame: every textured polygon) goes straight to the TA through the store
+ * queues as the OT is walked (pvr_dr_target/commit, its list open in DrawOTag). Written to a queue in RAM, each
+ * 32-byte vertex cost a cache line fetched before being overwritten, then a copy to the TA. The opaque list, open
+ * at the same time, is queued (a few dozen items) and sent after it. */
 typedef struct { uint32_t w[8]; } __attribute__((aligned(32))) item_t;
-#define QMAX 24576
-static item_t q_op[QMAX], q_tr[QMAX];
+#define QMAX 4096
+static item_t q_op[QMAX];
 static int n_op, n_tr, q_full;
 static struct { int valid; pvr_ptr_t tex; int fmt; int semi; } last_op, last_tr;
 static float cur_z;
@@ -251,11 +273,10 @@ static void push_hdr(int tr, pvr_ptr_t tex, int fmt, int semi)
 {
     pvr_poly_cxt_t cxt;
     pvr_poly_hdr_t *h;
-    item_t *q = tr ? q_tr : q_op;
-    int *n = tr ? &n_tr : &n_op;
+    item_t hdr;
     pvr_list_t list = tr ? PVR_LIST_TR_POLY : PVR_LIST_OP_POLY;
 
-    if (*n >= QMAX - 8) {
+    if (!tr && n_op >= QMAX - 8) {
         q_full++;
         return;
     }
@@ -282,8 +303,17 @@ static void push_hdr(int tr, pvr_ptr_t tex, int fmt, int semi)
         }
         cxt.depth.write = PVR_DEPTHWRITE_DISABLE;
     }
-    h = (pvr_poly_hdr_t *) &q[(*n)++];
+    h = (pvr_poly_hdr_t *) &hdr;
     pvr_poly_compile(h, &cxt);
+    if (tr) {
+        uint32_t *d = pvr_dr_target();      /* store queue: written whole, never read */
+        int i;
+        for (i = 0; i < 8; i++)
+            d[i] = hdr.w[i];
+        pvr_dr_commit(d);
+        n_tr++;
+    } else
+        q_op[n_op++] = hdr;
 }
 
 /* One primitive as a strip of 3 or 4 vertices (PlayStation quad order 0,1,2,3 is already a strip). */
@@ -291,8 +321,6 @@ static void emit(const vtx_t *v, int n, int textured, int tpage, u16 clut, int s
 {
     pvr_ptr_t tex = NULL;
     int fmt = 0, tr, i, depth = (tpage >> 7) & 3;
-    item_t *q;
-    int *cnt;
 
     if (textured) {
         tex = get_texture(tpage, &fmt);
@@ -309,8 +337,6 @@ static void emit(const vtx_t *v, int n, int textured, int tpage, u16 clut, int s
         }
     }
     tr = textured || semi >= 0;
-    q = tr ? q_tr : q_op;
-    cnt = tr ? &n_tr : &n_op;
     {
         __typeof__(last_op) *l = tr ? &last_tr : &last_op;
         if (!l->valid || l->tex != tex || l->fmt != fmt || l->semi != semi) {
@@ -321,13 +347,13 @@ static void emit(const vtx_t *v, int n, int textured, int tpage, u16 clut, int s
             l->semi = semi;
         }
     }
-    if (*cnt + n > QMAX) {
+    if (!tr && n_op + n > QMAX) {
         q_full++;
         return;
     }
     cur_z += 1.0f;
     for (i = 0; i < n; i++) {
-        pvr_vertex_t *pv = (pvr_vertex_t *) &q[(*cnt)++];
+        pvr_vertex_t *pv = tr ? (pvr_vertex_t *) pvr_dr_target() : (pvr_vertex_t *) &q_op[n_op++];
         pv->flags = (i == n - 1) ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
         pv->x = v[i].x;
         pv->y = v[i].y;
@@ -336,6 +362,10 @@ static void emit(const vtx_t *v, int n, int textured, int tpage, u16 clut, int s
         pv->v = v[i].v;
         pv->argb = v[i].argb;
         pv->oargb = 0;
+        if (tr) {
+            pvr_dr_commit(pv);
+            n_tr++;
+        }
     }
 }
 
@@ -533,20 +563,15 @@ static void gp0(const u32 *w, int len)
     }
 }
 
+/* After the walk of the OT: the translucent list, sent as it went, is closed; then the opaque list's queue. */
 static void submit(void)
 {
     int i;
 
-    pvr_wait_ready();
-    t_lap(T_READY);
-    pvr_scene_begin();
+    pvr_list_finish();
     pvr_list_begin(PVR_LIST_OP_POLY);
     for (i = 0; i < n_op; i++)
         pvr_prim(&q_op[i], 32);
-    pvr_list_finish();
-    pvr_list_begin(PVR_LIST_TR_POLY);
-    for (i = 0; i < n_tr; i++)
-        pvr_prim(&q_tr[i], 32);
     pvr_list_finish();
     pvr_scene_finish();
     t_lap(T_SUB);
@@ -566,6 +591,11 @@ u32 psx_DrawOTag(ARGS)
     pvr_wait_render_done();     /* the palettes and textures of the frame before are no longer in use */
     t_lap(T_RDONE);
     pal_reset();
+    pvr_wait_ready();
+    t_lap(T_READY);
+    pvr_scene_begin();
+    pvr_list_begin(PVR_LIST_TR_POLY);
+    RR_PROF_CONV_ON(1);
     while (p && guard++ < 200000) {
         u32 tag = *p, len = tag >> 24, next = tag & 0xFFFFFF;
         if (len)
@@ -574,6 +604,7 @@ u32 psx_DrawOTag(ARGS)
             break;
         p = (u32 *) (uintptr_t) (0x8C000000u | next);
     }
+    RR_PROF_CONV_ON(0);
     t_lap(T_CONV);
     submit();
     t_in_vs1 = 0;
