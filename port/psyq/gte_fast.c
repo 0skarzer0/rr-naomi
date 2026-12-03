@@ -18,6 +18,7 @@
 static void gte_rt_check(void)
 {
     int i;
+    if (!unr_ready) unr_init();   /* for rtp's own division, which does not check */
     gte_rt_small = 1;
     for (i = 0; i < 9; i++)
         if (gte.RT[i] > 0x4000 || gte.RT[i] < -0x4000)
@@ -26,7 +27,7 @@ static void gte_rt_check(void)
 
 #define FITS(v, lim) ((u32)((v) + (lim)) < 2u * (u32)(lim))   /* -lim <= v < lim */
 
-static __attribute__((noinline)) void rtp(s16 vx, s16 vy, s16 vz, int sf, int lm, int last)
+static __attribute__((noinline)) void rtp_mid(s16 vx, s16 vy, s16 vz, int sf, int lm, int last)
 {
     s32 m1, m2, m3;
     u32 h_sz3;
@@ -61,6 +62,60 @@ static __attribute__((noinline)) void rtp(s16 vx, s16 vy, s16 vz, int sf, int lm
         gte.MAC0 = mac0(dq);
         gte.IR0 = sat_ir0((s32)(dq >> 12));
     }
+}
+
+/* The common case of a vertex, in registers: sf = 1, lm = 0, and nothing saturates or overflows (IR1-3 within
+ * 16 bits, 0 <= Z <= 0x7FFF, H < 2 * SZ3, SX and SY on screen; then no FLAG bit changes and MAC0 needs no check).
+ * All of it is decided before anything is stored; any other vertex goes to rtp_mid, from the start. */
+static __attribute__((noinline)) void rtp(s16 vx, s16 vy, s16 vz, int sf, int lm, int last)
+{
+    s32 m1, m2, m3, x, y;
+    u32 h, n, d, u, z, t;
+    s64 sx, sy;
+
+    if (!sf || lm || !gte_rt_small || !FITS(gte.TRX, 0x40000000) || !FITS(gte.TRY, 0x40000000) ||
+        !FITS(gte.TRZ, 0x40000000))
+        goto slow;
+    m1 = gte.TRX + ((gte.RT[0] * vx + gte.RT[1] * vy + gte.RT[2] * vz) >> 12);
+    m2 = gte.TRY + ((gte.RT[3] * vx + gte.RT[4] * vy + gte.RT[5] * vz) >> 12);
+    m3 = gte.TRZ + ((gte.RT[6] * vx + gte.RT[7] * vy + gte.RT[8] * vz) >> 12);
+    if (((u32)(m1 + 0x8000) | (u32)(m2 + 0x8000)) >= 0x10000u || (u32)m3 >= 0x8000u)
+        goto slow;
+    h = gte.H;
+    if (h >= (u32)m3 * 2)
+        goto slow;
+    /* gte_divide, with the same table and steps */
+    t = (u32)m3; z = 0;
+    if (t < 0x100) { z += 8; t <<= 8; }
+    if (t < 0x1000) { z += 4; t <<= 4; }
+    if (t < 0x4000) { z += 2; t <<= 2; }
+    if (t < 0x8000) z += 1;
+    n = h << z;
+    d = (u32)m3 << z;
+    u = unr_table[(d - 0x7FC0) >> 7] + 0x101;
+    d = (0x2000080 - d * u) >> 8;
+    d = (0x0000080 + d * u) >> 8;
+    n = (u32)(((u64)n * d + 0x8000) >> 16);
+    if (n > 0x1FFFF) n = 0x1FFFF;
+    sx = (s64)(s32)n * m1 + gte.OFX;
+    sy = (s64)(s32)n * m2 + gte.OFY;
+    x = (s32)(sx >> 16);
+    y = (s32)(sy >> 16);
+    if (((u32)(x + 0x400) | (u32)(y + 0x400)) >= 0x800u)
+        goto slow;
+    gte.MAC1 = m1; gte.MAC2 = m2; gte.MAC3 = m3;
+    gte.IR1 = (s16)m1; gte.IR2 = (s16)m2; gte.IR3 = (s16)m3;
+    push_sz((u16)m3);
+    push_sxy((s16)x, (s16)y);
+    gte.MAC0 = (s32)sy;                      /* within 2^26: SY is on screen */
+    if (last) {
+        s64 dq = (s64)(s32)n * gte.DQA + gte.DQB;
+        gte.MAC0 = mac0(dq);
+        gte.IR0 = sat_ir0((s32)(dq >> 12));
+    }
+    return;
+slow:
+    rtp_mid(vx, vy, vz, sf, lm, last);
 }
 
 static __attribute__((noinline)) void interp_far(int sf, int lm, s32 r, s32 g, s32 b)
