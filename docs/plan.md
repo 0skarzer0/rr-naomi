@@ -84,10 +84,28 @@
   - Lentitud: las muestras de PC en la placa caen casi todas en el GTE por software (`rtp`, `gte_divide`, `mac123`…)
     y en los accesos a memoria del PsyQ traducido (`LW`/`SW`/`HOST`).
 
+- 2026-12-03 (placa, .251, sin el usuario delante): **velocidad, efectos y música**.
+  - GTE por software (`port/psyq/gte_fast.c`, metido en `gte_impl.c` por `tools/gteinline.py`): `rtp`/`rtpt` con un
+    camino rápido en 32 bits cuando la matriz, la traslación y el offset lo permiten (se decide al escribirlos con
+    CTC2, no en cada vértice), división con tabla `clz`, rotación con `mac.w`; `mat_vec` (MVMVA, la luz) igual. Lo que
+    no cabe va al GTE exacto de siempre; una prueba en x86 (3 millones de casos) da 0 diferencias. Orden de funciones
+    (`port/hot.txt`) con `rtpt` primero. Placa: juego 17-25 ms y conversión 4-6 ms por cuadro, **24-30 cuadros/s**
+    (al empezar el día, ~10). Lo que queda está repartido (rtp ~50 %, `interp_far` 12 %, el subdivisor 10 %).
+  - Efectos (`port/rr_snd.c`): el juego usa las voces sueltas de libsnd (`SsUtKeyOn`/`KeyOff`/`ChangePitch`/
+    `SetVVol`). El banco (`RR.VH`/`RR.VB`) se pasa de PS-ADPCM a PCM16 en la RAM de sonido por encima de 2 MB (la de
+    la NAOMI tiene 8; KallistiOS solo usa 2) y cada voz es un canal de la AICA del driver de KallistiOS
+    (`AICA_CMD_CHAN`). Leído de vuelta en la placa: 0 palabras distintas.
+  - Música (`port/rr_music.c`, `tools/music.py`): las pistas de audio del CD (2-13) en `MUSIC.BIN` (IMA ADPCM,
+    22 050 Hz estéreo, 54 MB) hecho una vez con ffmpeg por `build_rr.sh` (`FFMPEG=`; `NOMUSIC=1` lo deja fuera). Un
+    hilo propio lee por delante y llena un stream de KallistiOS en modo directo, como en vr32x-naomi. El juego pide
+    pista con CdlSeekP + CdlPlay, pausa, para, funde con CdMix y espera el final con CdReady (CdlDataEnd). Placa: la
+    demo pone la pista 8, 0 cortes, mismos tiempos por cuadro. La imagen pasa a 48 MB comprimida (28 s de envío).
+  - Falta que alguien lo oiga: el registro dice que suena, nadie lo ha escuchado todavía.
+
 ## Siguiente
 
 1. Colores y transparencias contra capturas de la PlayStation; la pantalla gigante de la salida (sale en magenta:
    la imagen que el juego copia en VRAM con `StoreImage`/`LoadImage`).
-2. Velocidad en la placa: GTE y funciones de PsyQ más usadas en C nativo (hoy ~10 cuadros/s de 30).
-3. Música (12 pistas `.ape` → ADPCM), sonido (`RR.VH`/`RR.VB`).
+2. Escuchar efectos y música en el mueble (volúmenes, tono, que la música cambie al acabar cada pista).
+3. Velocidad: 24-30 cuadros/s; para 30 fijos hay que bajar del todo de 33 ms (rtp, `interp_far`, el subdivisor).
 4. Volante y pedales del mueble.

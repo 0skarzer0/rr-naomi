@@ -7,8 +7,9 @@ compilarlas, dan el `PSX.EXE` original byte a byte. El método es el de
 parcheada para NAOMI (`NAOMI_HOST`) y [dc2naomi](https://github.com/0skarzer0/dc2naomi) lo empaqueta como imagen de
 NAOMI.
 
-**Estado (2026-12-03):** se juega **en Flycast** (todavía no probado en la placa): título, demo, menú y carrera con
-volante y pedales (el mando de Dreamcast que da el residente). Sin sonido ni música. Plan y estado en [docs/plan.md](docs/plan.md).
+**Estado (2026-12-03):** arranca y se juega **en la placa** (mueble de Crazy Taxi, volante y pedales): título,
+demo, menú y carrera, a 24-30 cuadros/s. Efectos y música hechos (el registro de la placa dice que suenan), aún sin
+escuchar. Plan y estado en [docs/plan.md](docs/plan.md).
 
 Uso (en WSL o Ubuntu): `D2N=ruta/a/dc2naomi bash build_rr.sh "CARPETA_DEL_DISCO"` → `build/rr_dc2naomict.bin`.
 
@@ -16,6 +17,8 @@ Uso (en WSL o Ubuntu): `D2N=ruta/a/dc2naomi bash build_rr.sh "CARPETA_DEL_DISCO"
 
 - Tu disco: **Ridge Racer (Japón), SLPS-00001**. `PSX.EXE` con sha1 `31ec5d3616a0fdb456da27a984fc5b92259ff1f6`.
   En este repositorio no hay nada con copyright: ni el ejecutable, ni datos o música del disco, ni BIOS o imágenes.
+- Para la música, ffmpeg (vale el `ffmpeg.exe` de Windows con `FFMPEG=`): las pistas de audio del disco se pasan una
+  vez a `MUSIC.BIN`, que va en la imagen y nunca al repositorio. Sin ffmpeg (o con `NOMUSIC=1`) no hay música.
 - Ubuntu 22.04 (vale WSL) con el dc-chain de KallistiOS en `/opt/toolchains/dc/sh-elf`, git, binutils-mips-linux-gnu,
   7z y python3 ≥ 3.10 con venv; KallistiOS 9926b70a con el parche `NAOMI_HOST` de
   [dkr-naomi](https://github.com/0skarzer0/dkr-naomi) (`KOS=`, por defecto `~/dkr-build/kos-dkr`) y, para la imagen,
@@ -28,4 +31,6 @@ Uso (en WSL o Ubuntu): `D2N=ruta/a/dc2naomi bash build_rr.sh "CARPETA_DEL_DISCO"
 - [splat](https://github.com/ethteck/splat), [maspsx](https://github.com/mkst/maspsx) y
   [decompals/old-gcc](https://github.com/decompals/old-gcc).
 - [Neill Corlett](https://github.com/kidoz/ecm) (formato ECM, en el que viene la pista de datos del volcado).
-- [KallistiOS](https://github.com/KallistiOS/KallistiOS).
+- [KallistiOS](https://github.com/KallistiOS/KallistiOS): también su driver de sonido para la AICA y los streams.
+- [vr32x-naomi](https://github.com/0skarzer0/vr32x-naomi): la forma de la música (ADPCM en el disco, un hilo que llena
+  un stream en modo directo) y `tools/adpcm.c`.
