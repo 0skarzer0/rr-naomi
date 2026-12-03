@@ -259,6 +259,46 @@ static __attribute__((noinline)) void rtpt(int sf, int lm)
 #undef RTP_COMMON
 #undef RTP_32
 
+/* mat_vec (MVMVA, and the lighting's two products): as rtp, sf = 1, a matrix with every entry within +-0x4000
+ * (gte_rt_small, gte_llm_small, gte_lcm_small) and the added vector within 2^30: the sums fit 32 bits, no MAC flag,
+ * and T * 0x1000 + S >> 12 is T + (S >> 12). The IR flags gathered in a register. Anything else: mat_vec_exact. */
+static int gte_llm_small, gte_lcm_small;
+
+static void gte_m_check(void)   /* after a write to LLM or LCM */
+{
+    int i;
+    u32 a = 0, b = 0;
+    for (i = 0; i < 9; i++) {
+        a |= (u32)(gte.LLM[i] + 0x4000) > 0x8000u;
+        b |= (u32)(gte.LCM[i] + 0x4000) > 0x8000u;
+    }
+    gte_llm_small = !a;
+    gte_lcm_small = !b;
+}
+
+static __attribute__((noinline)) void mat_vec(const s16 *m, s16 vx, s16 vy, s16 vz, s32 t0, s32 t1, s32 t2, int sf,
+                                              int lm)
+{
+    s32 x, y, z, lo;
+    u32 f = 0;
+    int small = m == gte.RT ? gte_rt_small : m == gte.LLM ? gte_llm_small : gte_lcm_small;
+
+    if (!sf || !small || !FITS(t0, 0x40000000) || !FITS(t1, 0x40000000) || !FITS(t2, 0x40000000)) {
+        mat_vec_exact(m, vx, vy, vz, t0, t1, t2, sf, lm);
+        return;
+    }
+    x = t0 + ((m[0] * vx + m[1] * vy + m[2] * vz) >> 12);
+    y = t1 + ((m[3] * vx + m[4] * vy + m[5] * vz) >> 12);
+    z = t2 + ((m[6] * vx + m[7] * vy + m[8] * vz) >> 12);
+    gte.MAC1 = x; gte.MAC2 = y; gte.MAC3 = z;
+    lo = lm ? 0 : -0x8000;
+    if (x > 0x7FFF) { x = 0x7FFF; f |= F_IR1; } else if (x < lo) { x = lo; f |= F_IR1; }
+    if (y > 0x7FFF) { y = 0x7FFF; f |= F_IR2; } else if (y < lo) { y = lo; f |= F_IR2; }
+    if (z > 0x7FFF) { z = 0x7FFF; f |= F_IR3; } else if (z < lo) { z = lo; f |= F_IR3; }
+    gte.IR1 = (s16)x; gte.IR2 = (s16)y; gte.IR3 = (s16)z;
+    gte.FLAG |= f;
+}
+
 /* interp_far (the depth cue / fog of DPCS, DPCT, INTPL, DCPL, CDP...), as rtp: sf = 1, far colour within 2^18
  * (FC << 12 within 2^30), inputs within 2^30 (DPCS: colour << 16; INTPL: IR << 12; DCPL, CDP: colour x IR << 4):
  * every difference and IR x IR0 + in stays within 2^31, so no MAC flag. Then in registers: the common case (no

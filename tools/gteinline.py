@@ -43,16 +43,23 @@ assert c.count(LOOP) == 1, "gte_divide: leading-zero loop not found"
 c = c.replace(LOOP, "{ u32 t = sz3; z = 0; if (t < 0x100) { z += 8; t <<= 8; } if (t < 0x1000) { z += 4; t <<= 4; } "
                     "if (t < 0x4000) { z += 2; t <<= 2; } if (t < 0x8000) z += 1; }")
 
-# rtp and interp_far: 32-bit paths when the values allow it (port/psyq/gte_fast.c), the originals kept as the exact
-# fallback. gte_write_ctrl keeps gte_rt_small up to date when the code loads the rotation matrix.
-for fn in ("rtp", "interp_far"):
+# rtp, interp_far and mat_vec: 32-bit paths when the values allow it (port/psyq/gte_fast.c), the originals kept as the exact
+# fallback. gte_write_ctrl keeps gte_rt_small up to date when the code loads the rotation matrix ...
+for fn in ("rtp", "interp_far", "mat_vec"):
     c, n = re.subn(r"^static void %s\(" % fn, "static __attribute__((noinline, cold)) void %s_exact(" % fn, c, flags=re.M)
     assert n == 1, f"gte.c: {fn} not found"
 c = c.replace("GTE gte;", "GTE gte;\nstatic int gte_rt_small;\nstatic inline void gte_rt_check(int);\n"
-              "static void rtp(const s16 *, int, int, int);\nstatic void interp_far(int, int, s32, s32, s32);", 1)
+              "static void rtp(const s16 *, int, int, int);\n"
+              "static void mat_vec(const s16 *, s16, s16, s16, s32, s32, s32, int, int);\n"
+              "static void gte_m_check(void);\nstatic void interp_far(int, int, s32, s32, s32);", 1)
 RT = "if (reg < 5) { gte.RT[reg * 2] = lo; if (reg * 2 + 1 < 9) gte.RT[reg * 2 + 1] = hi; return; }"
 assert c.count(RT) == 1, "gte_write_ctrl: rotation matrix store not found"
 c = c.replace(RT, RT.replace("return; }", "gte_rt_check(reg); return; }"))
+# ... gte_llm_small and gte_lcm_small when it loads the light or colour matrix (mat_vec) ...
+for mtx in ("LLM", "LCM"):
+    ST = "gte.%s[i] = lo; if (i + 1 < 9) gte.%s[i + 1] = hi; return; }" % (mtx, mtx)
+    assert c.count(ST) == 1, f"gte_write_ctrl: {mtx} store not found"
+    c = c.replace(ST, ST.replace("return; }", "gte_m_check(); return; }"))
 # ... and gte_rtp_ok / gte_of_small when it loads the translation or the screen offset.
 for r, name in ((5, "TRX"), (6, "TRY"), (7, "TRZ"), (24, "OFX"), (25, "OFY")):
     CASE = "case %d:%s gte.%s = (s32)v; break;" % (r, " " if r < 10 else "", name)
