@@ -14,7 +14,7 @@
  *    (clamped, so over-bright texels are lost).
  */
 #include <kos.h>
-#include <math.h>
+#include <dc/fmath.h>
 #include <dc/pvr.h>
 #include <string.h>
 #include "rr.h"
@@ -422,6 +422,20 @@ static void emit(const vtx_t *v, int n, int textured, int tpage, u16 clut, int s
     int fmt = 0, tr, i, depth = (tpage >> 7) & 3, tw = 256, th = 256;
     float us = 1.0f, vs = 1.0f;
 
+    {
+        /* Wholly off the screen: not sent. The game leaves many polygons far above it (y down to -2000) and to the
+         * sides; the PowerVR's tile lists of the top row filled up with them on the board (a band of garbage tiles
+         * across the top of the sky). Flycast has no such limit. */
+        float x0 = v[0].x, x1 = v[0].x, y0 = v[0].y, y1 = v[0].y;
+        for (i = 1; i < n; i++) {
+            if (v[i].x < x0) x0 = v[i].x;
+            if (v[i].x > x1) x1 = v[i].x;
+            if (v[i].y < y0) y0 = v[i].y;
+            if (v[i].y > y1) y1 = v[i].y;
+        }
+        if (x1 < 0.0f || y1 < 0.0f || x0 >= 640.0f || y0 >= 480.0f)
+            return;
+    }
     if (!clip_check())
         return;
 
@@ -584,15 +598,55 @@ static void do_poly(const u32 *w, int len)
     }
     if (semi == -2)
         semi = (tpage >> 5) & 3;
-    if (z && semi == -1) {
-        /* A whole face beside one the game cut into pieces: the pieces' corners are rounded to the pixel, off the
-         * whole face's straight edge, by up to half a PlayStation pixel; the background showed through there (blue
-         * lines across the road, on the board). Opaque: one screen pixel more on every side covers it unseen. */
-        float cx = (v[0].x + v[1].x + v[2].x + v[3].x) * 0.25f, cy = (v[0].y + v[1].y + v[2].y + v[3].y) * 0.25f;
-        for (i = 0; i < 4; i++) {
+    {
+        /* The PlayStation's GPU drops a triangle more than 1023 pixels wide or 511 high (a quad is two: 0-1-2 and
+         * 1-2-3). The game counts on it: a face with a corner far off to the side or behind the camera is not drawn
+         * there (on the board it was a grey and green rectangle wandering in the sky). Not rr_subdiv's whole faces: the
+     * PlayStation got those in small pieces. */
+        int sx_[4], sy_[4], bad[2] = { 0, 0 }, t;
+        for (i = 0; i < nv; i++) {
+            sx_[i] = sext11((int) (xy[i] & 0xFFFF));
+            sy_[i] = sext11((int) (xy[i] >> 16));
+        }
+        for (t = 0; !z && t < nv - 2; t++) {
+            int x0 = sx_[t], x1 = sx_[t], y0 = sy_[t], y1 = sy_[t], j;
+            for (j = t + 1; j < t + 3; j++) {
+                if (sx_[j] < x0) x0 = sx_[j];
+                if (sx_[j] > x1) x1 = sx_[j];
+                if (sy_[j] < y0) y0 = sy_[j];
+                if (sy_[j] > y1) y1 = sy_[j];
+            }
+            bad[t] = x1 - x0 > 1023 || y1 - y0 > 511;
+        }
+        if (bad[0] && (nv == 3 || bad[1]))
+            return;
+        if (nv == 4 && (bad[0] || bad[1])) {
+            int from = bad[0] ? 1 : 0;         /* only the good triangle */
+            for (i = 0; i < 3; i++) {
+                v[i] = v[from + i];
+                col[i] = col[from + i];
+                uv[i] = uv[from + i];
+                xy[i] = xy[from + i];
+            }
+            nv = 3;
+            z = NULL;
+        }
+    }
+    {
+        /* Drawn at twice the PlayStation's resolution, a crack thinner than one of its pixels between two polygons
+         * shows (blue lines across the road, the sky behind it, on the board). Opaque polygons get one screen pixel
+         * more on every side: under the painter's order the overlap is not seen. */
+        float cx = 0, cy = 0;
+        for (i = 0; i < nv; i++) {
+            cx += v[i].x;
+            cy += v[i].y;
+        }
+        cx /= (float) nv;
+        cy /= (float) nv;
+        for (i = 0; semi == -1 && i < nv; i++) {
             float dx = v[i].x - cx, dy = v[i].y - cy, d2 = dx * dx + dy * dy;
             if (d2 > 1.0f) {
-                float k = 1.0f / sqrtf(d2);
+                float k = frsqrt(d2);         /* fsrra */
                 v[i].x += dx * k;
                 v[i].y += dy * k;
             }
@@ -603,6 +657,16 @@ static void do_poly(const u32 *w, int len)
         v[i].u = tex ? ((float) (uv[i] & 0xFF) + 0.0f) / 256.0f : 0;
         v[i].v = tex ? ((float) ((uv[i] >> 8) & 0xFF) + 0.0f) / 256.0f : 0;
     }
+#ifdef RR_GPULOG
+    if (stat_frames > 1100 && (v[0].y < 60 || v[1].y < 60 || v[2].y < 60) && cmd != 0x2C + 0) {
+        GLOG(0x30000000u ^ (u32) cmd << 20 ^ (u32) tpage << 8 ^ clut ^ draw_tw * 7,
+             "rr: gl top f%lu cmd %02lx nv %d tp %03x clut %04x tw %05lx z %d semi %d xy %d,%d %d,%d %d,%d %d,%d uv %02lx %02lx %02lx %02lx\n",
+             (unsigned long) stat_frames, (unsigned long) cmd, nv, tpage, clut, (unsigned long) draw_tw, z != NULL, semi,
+             (int) v[0].x, (int) v[0].y, (int) v[1].x, (int) v[1].y, (int) v[2].x, (int) v[2].y,
+             nv > 3 ? (int) v[3].x : 0, nv > 3 ? (int) v[3].y : 0, (unsigned long) (uv[0] & 0xFFFF),
+             (unsigned long) (uv[1] & 0xFFFF), (unsigned long) (uv[2] & 0xFFFF), (unsigned long) (nv > 3 ? uv[3] & 0xFFFF : 0));
+    }
+#endif
     emit(v, nv, tex != 0, tpage, clut, semi, z);
 }
 
@@ -756,6 +820,9 @@ static void gp0(const u32 *w, int len)
             stat_prims++;
         } else if (cmd == 0x02) {
             used = 3;
+            GLOG(0x02000000u ^ (len > 2 ? w[1] * 31 + w[2] : 0), "rr: gl fill %08lx %08lx %08lx area %d,%d f%lu\n",
+                 (unsigned long) w[0], (unsigned long) (len > 1 ? w[1] : 0), (unsigned long) (len > 2 ? w[2] : 0),
+                 area_x, area_y, (unsigned long) stat_frames);
             do_fill(w, len);
         } else if (cmd == 0xE1) {
             draw_tpage = (int) (w[0] & 0xFFF);
@@ -1063,9 +1130,12 @@ u32 psx_VSync(ARGS)
 void rr_gpu_init(void)
 {
     pvr_init_params_t params = {
-        .opb_sizes = { PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_0 },
+        /* Everything goes to the translucent list: its object lists per 32x32 tile large (with 16 and 3 spare
+         * blocks, busy places such as the suspension bridge ran out: rectangles of garbage in the sky, on the board
+         * only; Flycast has no such limit). The opaque list stays empty. */
+        .opb_sizes = { PVR_BINSIZE_8, PVR_BINSIZE_0, PVR_BINSIZE_32, PVR_BINSIZE_0, PVR_BINSIZE_0 },
         .vertex_buf_size = 1024 * 1024,
-        .opb_overflow_count = 3,
+        .opb_overflow_count = 8,
         .autosort_disabled = 1,        /* the translucent list in the order sent: the OT's (emit) */
     };
     pvr_init(&params);
