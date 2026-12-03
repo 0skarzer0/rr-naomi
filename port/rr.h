@@ -11,13 +11,13 @@ extern uint32_t g_sp;
  * constant of the original code) as an SH-4 pointer. */
 static inline void *rr_ptr(uint32_t a)
 {
-    uint32_t top = a >> 24;
-    if (top == 0x8C || top == 0x8D || top == 0x0C || top == 0x0D || top == 0xAC || top == 0xAD)
+    uint32_t p = a & 0x1FFFFFFF;            /* as HOST() in psyq/rt.h */
+    if (p < 0x200000)
+        return psx_ram + p;
+    if (p - 0x0C000000u < 0x02000000u)
         return (void *) (uintptr_t) a;
-    if ((a & 0x1FFFFFFF) < 0x200000)
-        return psx_ram + (a & 0x1FFFFF);
-    if ((a & 0x1FFFFC00) == 0x1F800000)
-        return rr_spad + (a & 0x3FF);
+    if (p - 0x1F800000u < 0x400u)
+        return rr_spad + (p & 0x3FF);
     return 0;
 }
 
@@ -26,7 +26,11 @@ void rr_fatal(const char *fmt, ...) __attribute__((format(printf, 1, 2), noretur
 
 /* psx_rt.c */
 int psx_load_exe(const void *exe, uint32_t size);
-void rr_check(const char *where);
+#ifdef RR_CHECK
+void rr_check(const char *where);   /* RR_CHECK=1 bash build_rr.sh: was a tenth of a frame's time, so off by default */
+#else
+#define rr_check(where) ((void) 0)
+#endif
 
 /* rr_cd.c: the data track, in RAM */
 int rr_cd_init(const char *iso_path);
@@ -34,6 +38,15 @@ int rr_cd_init(const char *iso_path);
 /* rr_gpu.c */
 void rr_gpu_init(void);
 extern volatile uint32_t rr_vblank_count;
+
+/* rr_prof.c: sampling profile of the game's part of the frame (RR_PROF=1 builds only) */
+void rr_prof_init(void);
+#ifdef RR_PROF
+extern volatile int rr_prof_on;
+#define RR_PROF_ON(v) (rr_prof_on = (v))
+#else
+#define RR_PROF_ON(v) ((void) 0)
+#endif
 
 /* rr_pad.c: called on every vblank */
 void rr_pad_poll(void);

@@ -72,6 +72,7 @@ int psx_load_exe(const void *exe, uint32_t size)
     return 0;
 }
 
+#ifdef RR_CHECK
 /* Debugging aid: a sample of the program's own code, checked from the PsyQ entry points (rr_check): the first one
  * that finds it changed is logged, with the place before it. */
 
@@ -98,3 +99,4 @@ void rr_check(const char *where)
     }
     chk_last = where;
 }
+#endif

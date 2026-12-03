@@ -347,6 +347,15 @@ static int draw_tpage;                    /* from E1, for sprites */
 static float sx = 2.0f, sy = 2.0f;
 static u32 stat_prims, stat_frames;
 
+/* Where a frame's time goes, in microseconds summed over 128 frames and logged as an average: the game's own work
+ * (from DrawOTag back to its first VSync(1)), its wait for the line count (VSync(1)), the vertical blank (VSync(0)),
+ * and in DrawOTag the wait for the previous render, the walk of the OT, pvr_wait_ready and the submission. */
+enum { T_GAME, T_VS1, T_VS0, T_RDONE, T_CONV, T_READY, T_SUB, T_N };
+static uint64_t t_acc[T_N], t_mark;
+static int t_in_vs1;
+static inline uint64_t t_now(void) { return timer_us_gettime64(); }
+static inline void t_lap(int which) { uint64_t n = t_now(); t_acc[which] += n - t_mark; t_mark = n; }
+
 static inline int sext11(int v) { return (v << 21) >> 21; }
 
 static u32 color(u32 c, int textured, int raw, int semi)
@@ -529,6 +538,7 @@ static void submit(void)
     int i;
 
     pvr_wait_ready();
+    t_lap(T_READY);
     pvr_scene_begin();
     pvr_list_begin(PVR_LIST_OP_POLY);
     for (i = 0; i < n_op; i++)
@@ -539,6 +549,7 @@ static void submit(void)
         pvr_prim(&q_tr[i], 32);
     pvr_list_finish();
     pvr_scene_finish();
+    t_lap(T_SUB);
 }
 
 /* DrawOTag(u32 *ot): the OT and its primitives, linked by the low 24 bits of their addresses. */
@@ -551,7 +562,9 @@ u32 psx_DrawOTag(ARGS)
     n_op = n_tr = 0;
     last_op.valid = last_tr.valid = 0;
     cur_z = 1.0f;
+    t_lap(T_VS0);               /* the pad, PutDrawEnv... after VSync(0): counted with it */
     pvr_wait_render_done();     /* the palettes and textures of the frame before are no longer in use */
+    t_lap(T_RDONE);
     pal_reset();
     while (p && guard++ < 200000) {
         u32 tag = *p, len = tag >> 24, next = tag & 0xFFFFFF;
@@ -561,7 +574,18 @@ u32 psx_DrawOTag(ARGS)
             break;
         p = (u32 *) (uintptr_t) (0x8C000000u | next);
     }
+    t_lap(T_CONV);
     submit();
+    t_in_vs1 = 0;
+    RR_PROF_ON(1);              /* the game's own work starts */
+    if ((stat_frames & 127) == 127) {
+        rr_log("rr: us/frame game %lu vs1 %lu vs0 %lu rdone %lu conv %lu ready %lu sub %lu\n",
+               (unsigned long) (t_acc[T_GAME] / 128), (unsigned long) (t_acc[T_VS1] / 128),
+               (unsigned long) (t_acc[T_VS0] / 128), (unsigned long) (t_acc[T_RDONE] / 128),
+               (unsigned long) (t_acc[T_CONV] / 128), (unsigned long) (t_acc[T_READY] / 128),
+               (unsigned long) (t_acc[T_SUB] / 128));
+        memset(t_acc, 0, sizeof t_acc);
+    }
     if ((++stat_frames & 255) == 1)
         rr_log("rr: frame %lu: %lu prims, op %d tr %d, %d queue overflows, %d palette overflows\n",
                (unsigned long) stat_frames, (unsigned long) stat_prims, n_op, n_tr, q_full, pal_overflow);
@@ -632,6 +656,15 @@ u32 psx_VSync(ARGS)
 {
     int mode = (int) a0;
     UNUSED; rr_check("VSync");
+    if (mode == 1 && !t_in_vs1) {
+        t_lap(T_GAME);
+        t_in_vs1 = 1;
+        RR_PROF_ON(0);
+    }
+    if (mode == 0)
+        t_lap(t_in_vs1 ? T_VS1 : T_GAME);
+    if (mode == 0)
+        RR_PROF_ON(0);
     if (mode == 1)
         return (u32) ((timer_ns_gettime64() - last_vsync_ns) * 263 * 60 / 1000000000ull);
     if (mode == 0) {

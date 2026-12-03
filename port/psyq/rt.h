@@ -25,21 +25,31 @@ void *rt_bad(u32 a, int write);
 
 static inline void *HOST(u32 a, int write)
 {
-    u32 top = a >> 24;
-    if (top == 0x8C || top == 0x8D || top == 0x0C || top == 0x0D || top == 0xAC || top == 0xAD)
-        return (void *)(uintptr_t)a;
-    {
-        u32 p = a & 0x1FFFFFFF;
-        if (p < 0x200000) return psx_ram + p;
-        if (p >= 0x1F800000 && p < 0x1F800400) return rr_spad + (p & 0x3FF);
-    }
+    /* Two comparisons for the two common cases (it is in every access of the translated code). The SH-4's RAM is
+       0x0C000000-0x0DFFFFFF in any of its mirrors (0x0C, 0x8C, 0xAC...): those of the PlayStation's RAM and
+       scratchpad, under the same mask, are far below. */
+    u32 p = a & 0x1FFFFFFF;
+    if (p < 0x200000) return psx_ram + p;
+    if (p - 0x0C000000u < 0x02000000u) return (void *)(uintptr_t)a;
+    if (p - 0x1F800000u < 0x400u) return rr_spad + (p & 0x3FF);
     return rt_bad(a, write);
 }
-static inline u32 LW(u32 a) { u32 v; __builtin_memcpy(&v, HOST(a, 0), 4); return v; }
-static inline u32 LH(u32 a) { u16 v; __builtin_memcpy(&v, HOST(a, 0), 2); return v; }
+/* lw/lh/sw/sh are always aligned on the PlayStation (a misaligned one is an exception there), and the translated
+ * code has no lwl/lwr: plain SH-4 loads and stores. (Through memcpy, GCC made byte accesses of them, since the
+ * pointer's alignment is unknown: four loads and shifts per word, a good part of a frame on the board.)
+ * RR_ALIGNCHK=1 bash build_rr.sh logs any misaligned one instead (the SH-4 would stop on it). */
+typedef u32 __attribute__((may_alias)) u32_a;
+typedef u16 __attribute__((may_alias)) u16_a;
+#ifdef RR_ALIGNCHK
+#define ALIGNED(a, n, w) ((a) & ((n) - 1) ? (rt_bad(a, w), 0) : 1)
+#else
+#define ALIGNED(a, n, w) 1
+#endif
+static inline u32 LW(u32 a) { return ALIGNED(a, 4, 0) ? *(u32_a *)HOST(a, 0) : 0; }
+static inline u32 LH(u32 a) { return ALIGNED(a, 2, 0) ? *(u16_a *)HOST(a, 0) : 0; }
 static inline u32 LB(u32 a) { return *(u8 *)HOST(a, 0); }
-static inline void SW(u32 a, u32 v) { __builtin_memcpy(HOST(a, 1), &v, 4); }
-static inline void SH(u32 a, u32 v) { u16 h = (u16)v; __builtin_memcpy(HOST(a, 1), &h, 2); }
+static inline void SW(u32 a, u32 v) { if (ALIGNED(a, 4, 1)) *(u32_a *)HOST(a, 1) = v; }
+static inline void SH(u32 a, u32 v) { if (ALIGNED(a, 2, 1)) *(u16_a *)HOST(a, 1) = (u16)v; }
 static inline void SB(u32 a, u32 v) { *(u8 *)HOST(a, 1) = (u8)v; }
 
 /* A PlayStation address (from a constant of the original code) as an SH-4 pointer; SH-4 addresses unchanged. */

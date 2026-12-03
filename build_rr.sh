@@ -63,14 +63,14 @@ echo "game.o: $("$SHBIN"/sh-elf-size "$WORK/obj/game.o" | tail -1 | awk '{print 
 #    GTE); the ones that touch the hardware, by hand in port/. Then KallistiOS, the link and 1ST_READ.BIN.
 set +u; source "$KOS/environ.sh"; set -u
 G=$WORK/gen; B=$WORK/obj/port; rm -rf "$B"; mkdir -p "$B"
-cp "$WORK/rr-decomp/tools/m0/gte.c" "$WORK/rr-decomp/tools/m0/gte.h" "$G/"
+rm -f "$G/gte.c"; python3 "$HERE/tools/gteinline.py" "$WORK/rr-decomp/tools/m0" "$G"
 (cd "$WORK/rr-decomp" && "$WORK/venv/bin/python3" "$HERE/tools/psyq2c.py" "$WORK/rr-decomp" "$G/psyq_needed.txt" \
     "$HERE/port/psyq/handwritten.txt" "$G/psyq.c" --ptrs "$G/psyq_ptrs.txt")
 CC=$KOS_CC_BASE/bin/$KOS_CC_PREFIX-gcc
 OC=$KOS_CC_BASE/bin/$KOS_CC_PREFIX-objcopy
-GENFLAGS="$KOS_CFLAGS -O2 -w -fno-strict-aliasing -fwrapv -I$HERE/port/psyq -I$G"
-for f in psyq gte psx_relocs; do $CC $GENFLAGS -c "$G/$f.c" -o "$B/$f.o"; done
-for f in "$HERE"/port/*.c; do $CC $KOS_CFLAGS $SSP -O2 -Wall -Wno-unused -I"$HERE/port" -c "$f" -o "$B/$(basename "$f" .c).o"; done
+GENFLAGS="$KOS_CFLAGS ${RR_ALIGNCHK:+-DRR_ALIGNCHK} -O2 -w -fno-strict-aliasing -fwrapv -I$HERE/port/psyq -I$G"
+for f in psyq psx_relocs; do $CC $GENFLAGS -c "$G/$f.c" -o "$B/$f.o"; done
+for f in "$HERE"/port/*.c; do $CC $KOS_CFLAGS $SSP ${RR_CHECK:+-DRR_CHECK} ${RR_PROF:+-DRR_PROF} -O2 -Wall -Wno-unused -I"$HERE/port" -c "$f" -o "$B/$(basename "$f" .c).o"; done
 # the game's main (and its __main) become rr_game_main: KallistiOS's main is ours
 $OC --redefine-sym _main=_rr_game_main --redefine-sym ___main=_rr_game___main "$WORK/obj/game.o" "$B/game.o"
 $CC $KOS_LDFLAGS -o "$WORK/rr.elf" "$B"/*.o "$G/psx_syms.ld" $KOS_LIBS -lm 2> "$WORK/link.log" ||
