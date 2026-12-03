@@ -1,0 +1,14 @@
+# Nada con copyright: ni el disco, ni lo que sale de él, ni BIOS o imágenes de NAOMI
+*.exe
+*.EXE
+*.cue
+*.bin
+*.bin.gz
+*.iso
+*.ecm
+*.ape
+*.wav
+*.elf
+IP.BIN
+build/
+work/
