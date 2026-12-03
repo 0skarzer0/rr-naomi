@@ -633,10 +633,10 @@ u32 psx_DrawOTag(ARGS)
         memset(t_acc, 0, sizeof t_acc);
     }
     if ((++stat_frames & 255) == 1) {
-        extern int rr_snd_keyons, rr_snd_calls;
-        rr_log("rr: frame %lu: %lu prims, op %d tr %d, %d queue overflows, %d palette overflows, key-ons %d of %d\n",
-               (unsigned long) stat_frames, (unsigned long) stat_prims, n_op, n_tr, q_full, pal_overflow,
-               rr_snd_keyons, rr_snd_calls);
+        extern int rr_snd_keyons, rr_snd_calls, rr_music_underruns, rr_music_frames;
+        rr_log("rr: frame %lu: %lu prims, op %d tr %d, %d queue overflows, %d palette overflows, key-ons %d of %d, "
+               "music %d frames, %d underruns\n", (unsigned long) stat_frames, (unsigned long) stat_prims, n_op, n_tr,
+               q_full, pal_overflow, rr_snd_keyons, rr_snd_calls, rr_music_frames, rr_music_underruns);
     }
     if ((stat_frames & 255) == 1)
         rr_log("rr: f%lu clut4 %lu clut8 %lu direct prims %lu, conversions %lu\n", (unsigned long) stat_frames,

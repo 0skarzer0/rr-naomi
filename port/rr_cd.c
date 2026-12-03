@@ -3,8 +3,8 @@
  *
  * The game looks its eight files up (CdSearchFile), seeks (CdControl CdlSetloc) and reads whole files
  * (CdRead + CdReadSync). Positions are minute/second/sector in BCD, 150 sectors after the start of the disc.
- * The music is CD audio: CdGetToc2, CdControlF(CdlSeekP, track), CdControlB(CdlPlay) - recorded here, played
- * later (rr_music).
+ * The music is CD audio: CdGetToc2, CdControlF(CdlSeekP, track), CdControlB(CdlPlay / CdlPause / CdlStop), CdMix,
+ * and CdReady for the end of a track: played by rr_music.c.
  */
 #include <kos.h>
 #include <string.h>
@@ -15,6 +15,7 @@ static uint8_t *iso;
 static uint32_t iso_sectors;
 static uint32_t cur_lba;          /* CdlSetloc */
 static int mus_track = -1;        /* CdlSeekP / CdlPlay */
+static int mus_seek;              /* a CdlSeekP since the last CdlPlay: play from the start, else resume */
 int rr_music_track = -1, rr_music_playing;
 
 /* The audio tracks of SLPS-00001 start after the data track: positions for CdGetToc2. Lengths are not needed
@@ -114,17 +115,27 @@ static uint32_t cd_command(uint32_t com, uint32_t param_a)
         if (param) {
             uint32_t lba = pos_to_lba(param);
             mus_track = param[3] ? param[3] : -1;
+            mus_seek = 1;
             rr_log("rr: CD seek audio %lu (track %d)\n", (unsigned long) lba, mus_track);
         }
         break;
     case 0x03:                  /* CdlPlay */
+        if (mus_seek || !rr_music_playing) {
+            rr_music_play(mus_track);
+            rr_log("rr: CD play track %d\n", mus_track);
+        } else {
+            rr_music_pause(0);
+        }
+        mus_seek = 0;
         rr_music_track = mus_track;
         rr_music_playing = 1;
-        rr_log("rr: CD play track %d\n", mus_track);
         break;
     case 0x08:                  /* CdlStop */
-    case 0x09:                  /* CdlPause */
+        rr_music_stop();
         rr_music_playing = 0;
+        break;
+    case 0x09:                  /* CdlPause */
+        rr_music_pause(1);
         break;
     default:
         break;
@@ -137,9 +148,21 @@ uint32_t psx_func_800534D8(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
 uint32_t psx_func_80051E30(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) { (void) a2; (void) a3; return cd_command(a0 & 0xFF, a1); } /* CdControl */
 uint32_t psx_func_80051EF0(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) { (void) a2; (void) a3; return cd_command(a0 & 0xFF, a1); } /* CdControlB */
 uint32_t psx_func_80051E94(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) { (void) a2; (void) a3; return cd_command(a0 & 0xFF, a1); } /* CdControlF */
-uint32_t psx_func_800520CC(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) { (void) a0; (void) a1; (void) a2; (void) a3; return 1; } /* CdMix */
+/* CdMix(CdlATV *vol): CD left to left, left to right, right to right, right to left (0x80 = full) */
+uint32_t psx_func_800520CC(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
+{
+    const uint8_t *v = rr_ptr(a0);
+    (void) a1; (void) a2; (void) a3;
+    rr_music_mix(v[0], v[1], v[2], v[3]);
+    return 1;
+}
 uint32_t psx_func_80051C6C(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) { (void) a0; (void) a1; (void) a2; (void) a3; return 2; } /* CdSync: CdlComplete */
-uint32_t psx_func_80051C8C(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) { (void) a0; (void) a1; (void) a2; (void) a3; return 0; } /* CdReady: no data interrupt */
+/* CdReady(mode, result): CdlDataEnd (4) once when a track has ended (auto-pause), else no interrupt */
+uint32_t psx_func_80051C8C(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
+{
+    (void) a0; (void) a1; (void) a2; (void) a3;
+    return rr_music_ended() ? 4 : 0;
+}
 
 /* CdRead(sectors, buf, mode): the whole read at once; CdReadSync then says 0 sectors left. */
 uint32_t psx_func_80051F8C(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)

@@ -97,6 +97,7 @@ int main(int argc, char **argv)
     free(exe);
     if (rr_cd_init("/cd/DATA.ISO") != 0)
         rr_fatal("rr: bad DATA.ISO\n");
+    rr_music_init();
     rr_gpu_init();
     rr_prof_init();
     rr_mmu_init();

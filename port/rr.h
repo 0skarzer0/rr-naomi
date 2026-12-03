@@ -35,6 +35,12 @@ void rr_check(const char *where);   /* RR_CHECK=1 bash build_rr.sh: was a tenth 
 
 /* rr_cd.c: the data track, in RAM */
 int rr_cd_init(const char *iso_path);
+void rr_music_init(void);
+void rr_music_play(int track);
+void rr_music_pause(int on);
+void rr_music_stop(void);
+void rr_music_mix(int ll, int lr, int rr, int rl);
+int rr_music_ended(void);
 
 /* rr_gpu.c */
 void rr_gpu_init(void);

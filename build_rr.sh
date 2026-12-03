@@ -5,11 +5,14 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 DISC=${1:?usage: build_rr.sh DISC_DIR}
+SRC=$(realpath "$DISC")
 WORK=${WORK:-$HERE/work}
 SHBIN=${SHBIN:-/opt/toolchains/dc/sh-elf/bin}
 KOS=${KOS:-$HOME/dkr-build/kos-dkr}                  # KallistiOS 9926b70a + NAOMI_HOST (as in dkr-naomi / fzerox-naomi)
 KOS_NAOMI_ENV=${KOS_NAOMI_ENV:-/opt/toolchains/dc/kos-naomi/environ.sh}  # KOS_SUBARCH=naomi, for the dc2naomi loader
 # D2N: a dc2naomi clone; if given, step 6 also makes the NAOMI image ($OUT, profile $PROFILE, default rr)
+# FFMPEG: an ffmpeg (a Windows ffmpeg.exe works from WSL; default: the one on the PATH) for the music: tracks 2-13 to
+#   $WORK/MUSIC.BIN once (tools/music.py, ~54 MB), put on the disc. NOMUSIC=1 leaves it off (quicker to send).
 DECOMP_URL=https://github.com/kazuyette/rr-decomp.git
 DECOMP_REV=3b42b36
 EXE_SHA1=31ec5d3616a0fdb456da27a984fc5b92259ff1f6
@@ -88,6 +91,12 @@ DISC=$WORK/naomi-disc; rm -rf "$DISC"; mkdir -p "$DISC"
 "$KOS/utils/makeip/makeip" "$HERE/ip.txt" "$DISC/IP.BIN" >/dev/null
 $OC -O binary -R .stack "$WORK/rr.elf" "$DISC/1ST_READ.BIN"
 cp "$WORK/disc/PSX.EXE" "$DISC/"; cp "$WORK/disc/data.iso" "$DISC/DATA.ISO"
+if [ -z "${NOMUSIC:-}" ]; then
+  if [ ! -s "$WORK/MUSIC.BIN" ] && { [ -n "${FFMPEG:-}" ] || command -v ffmpeg >/dev/null; }; then
+    python3 -I "$HERE/tools/music.py" "$SRC" "$WORK/MUSIC.BIN"
+  fi
+  if [ -s "$WORK/MUSIC.BIN" ]; then cp "$WORK/MUSIC.BIN" "$DISC/"; else echo "no MUSIC.BIN (no ffmpeg: set FFMPEG): no music"; fi
+fi
 ls -la "$DISC"
 if [ -n "${D2N:-}" ]; then
   OUT=$(realpath -m "${OUT:-$HERE/build/${PROFILE:-rr}_dc2naomict.bin}"); mkdir -p "$(dirname "$OUT")"
