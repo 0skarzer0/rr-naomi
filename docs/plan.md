@@ -29,4 +29,24 @@
 
 ## Diario
 
-- 2026-12-03: repo creado; inventario de PsyQ y de punteros.
+- 2026-12-03: repo creado. `build_rr.sh DISCO` hace los pasos 1-3 de abajo y se ha probado con el disco del usuario
+  (en WSL, desde un clon con LF):
+  - pista de datos (`.7z` → `.ecm` → `.bin` → ISO) con `tools/unecm.py` y `tools/bin2iso.py`; comprueba el sha1 de
+    `PSX.EXE`;
+  - rr-decomp en `3b42b36` + `decomp/rr-naomi.patch` + `tools/fixsrc.py` (34 `((T *)p)++` y 143 direcciones de la
+    scratchpad): **los 407 ficheros del juego compilan con sh-elf-gcc 15** (`-fwrapv -fno-strict-aliasing`), 127 KB
+    de código SH-4;
+  - el parche: asignaciones anidadas que solo estaban para casar con GCC 2.5.7 (`m = i + (m = m + 1)`), y los
+    `return` que faltan en 4 funciones (el valor que dejaba `$v0`, leído del ensamblador original);
+  - `tools/psxsyms.py`: los datos se quedan en un array `psx_ram` de 2 MB que imita la RAM de la PlayStation
+    (`D_80xxxxxx = psx_ram + offset` en `work/gen/psx_syms.ld`), y al arrancar se copian del `PSX.EXE` y se
+    corrigen 254 punteros a RAM y 48 a funciones del juego (`work/gen/psx_relocs.c`). Los 18 punteros que splat ve
+    y este no son falsos (`0x0000FFFF`). 61 punteros a funciones de PsyQ (tablas internas de sus bibliotecas) no
+    hacen falta si PsyQ se sustituye entera.
+  - Quedan **125 funciones de biblioteca** por dar (`work/gen/psyq_needed.txt`): las de PsyQ y unas pocas de libc.
+
+## Siguiente
+
+Paso 4: `port/` con PsyQ sobre KallistiOS hasta que arranque en Flycast. Orden: arranque (`psx_ram`, copiar y
+relocalizar, llamar a `main`), CD (ficheros de la imagen), libgpu → PVR (primero solo la tabla de orden y los
+polígonos planos), libgte, mando; el sonido y la música después.

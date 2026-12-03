@@ -1,0 +1,112 @@
+--- a/src/fn/func_80012EF0.c
++++ b/src/fn/func_80012EF0.c
+@@ -15,4 +15,5 @@
+         if (x < D_801D9040 + 0x100) return x - D_801D9040;
+         return 0x100;
+     }
++    return 0; /* rr-naomi: $v0 = 0 (slt) on this path */
+ }
+--- a/src/fn/func_80017DF4.c
++++ b/src/fn/func_80017DF4.c
+@@ -21,7 +21,7 @@
+         n = D_801E90E0;
+         m = n * 256;
+         i0 = (i + m) % n;
+-        m = i + (m = m + 1);
++        m = i + m + 1;
+         i1 = m % n;
+         s0 = &D_801733D8[i0];
+         s1 = &D_801733D8[i1];
+@@ -37,7 +37,7 @@
+         n = D_801E90E0;
+         m = n * 256;
+         i0 = (i + m) % n;
+-        m = i + (m = m + 1);
++        m = i + m + 1;
+         i1 = m % n;
+         s0 = &D_801733D8[i0];
+         s1 = &D_801733D8[i1];
+--- a/src/fn/func_8001BAFC.c
++++ b/src/fn/func_8001BAFC.c
+@@ -16,7 +16,7 @@
+         n = D_801E90E0;
+         m = n * 256;
+         i0 = (i + m) % n;
+-        m = i + (m = m + 1);
++        m = i + m + 1;
+         i1 = m % n;
+         s0 = &D_801733D8[i0];
+         s1 = &D_801733D8[i1];
+@@ -31,7 +31,7 @@
+         n = D_801E90E0;
+         m = n * 256;
+         i0 = (i + m) % n;
+-        m = i + (m = m + 1);
++        m = i + m + 1;
+         i1 = m % n;
+         s0 = &D_801733D8[i0];
+         s1 = &D_801733D8[i1];
+--- a/src/fn/func_8002362C.c
++++ b/src/fn/func_8002362C.c
+@@ -19,9 +19,9 @@
+         s32 L, n, m, i0, i1, i2, i3;
+         L = D_801E90E0; m = L * 256;
+         i0 = (k + m) % L;
+-        i1 = (n = k + (n = m + 1)) % L;
+-        i2 = (n = k + (n = m - 1)) % L;
+-        i3 = (m = k + (m = m - 2)) % L;
++        i1 = (n = k + m + 1) % L;
++        i2 = (n = k + m - 1) % L;
++        i3 = (m = k + m - 2) % L;
+         p0 = &D_801733D8[i0];
+         p1 = &D_801733D8[i1];
+         p2 = &D_801733D8[i2];
+@@ -34,8 +34,8 @@
+         s32 L, n, m, i0, i1, i2, i3;
+         L = D_801E90E0; m = L * 256;
+         i0 = (k + m) % L;
+-        i1 = (n = k + (n = m - 1)) % L;
+-        i2 = (n = k + (n = m + 1)) % L;
++        i1 = (n = k + m - 1) % L;
++        i2 = (n = k + m + 1) % L;
+-        i3 = (m = k + (m = m + 2)) % L;
++        i3 = (m = k + m + 2) % L;
+         p0 = &D_801733D8[i0];
+         p1 = &D_801733D8[i1];
+--- a/src/fn/func_80031378.c
++++ b/src/fn/func_80031378.c
+@@ -6,4 +6,5 @@
+     s32 i;
+     for (i = 0; i < 12; i++) if (D_80077248[i] != name[i]) return 0;
+     for (i = 0; i < 8; i++) if ((u32)(name[i + 12] - '0') >= 10) return 0;
++    return 1; /* rr-naomi: $v0 = a pointer, non-zero */
+ }
+--- a/src/fn/func_8003A958.c
++++ b/src/fn/func_8003A958.c
+@@ -2,8 +2,8 @@
+ extern s16 D_800772FC;
+ s16 func_8003A9D8(s16); s16 func_8003AC2C(s16); s16 func_8003AAD8(s16);
+ s16 func_8003A958(s16 n) {
+-    if (D_800772FC != 0) return;
+-    if (n >= 0x3A) return;
++    if (D_800772FC != 0) return 0;
++    if (n >= 0x3A) return 0;
+     if (n < 0x11) return func_8003A9D8(n);
+     if (n < 0x1F) return func_8003AAD8(n);
+     return func_8003AC2C(n);
+--- a/src/fn/func_8003B1EC.c
++++ b/src/fn/func_8003B1EC.c
+@@ -5,4 +5,5 @@
+ s16 func_8004D328(s16 v, s16 l, s16 r);
+ s16 func_8003B1EC(s16 v, s16 l, s16 r) {
+     if (D_800772FC == 0 && (u16)v < 24 && D_801D7670[v].on) return func_8004D328(v, l, r);
++    return 0; /* rr-naomi */
+ }
+--- a/src/fn/func_8003D9B0.c
++++ b/src/fn/func_8003D9B0.c
+@@ -1,4 +1,5 @@
+ typedef unsigned char u8;
++#include <stdio.h> /* rr-naomi */
+ typedef int s32;
+ typedef unsigned short u16;
+ typedef struct { u8 name[4]; s32 time; s32 car; } Rec;
