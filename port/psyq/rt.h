@@ -23,6 +23,11 @@ void *rt_bad(u32 a, int write);
 
 #define CYCLES(n) do { } while (0)
 
+#ifndef RR_NOMMU
+/* The MMU maps the PlayStation's RAM at 0, the SH-4's RAM at 0x0C000000 and the scratchpad at 0x1F800000 (U0 area,
+ * psx_rt.c: rr_mmu_init): an address of either kind, masked, is the pointer. */
+static inline void *HOST(u32 a, int write) { (void)write; return (void *)(uintptr_t)(a & 0x1FFFFFFF); }
+#else
 static inline void *HOST(u32 a, int write)
 {
     /* Two comparisons for the two common cases (it is in every access of the translated code). The SH-4's RAM is
@@ -34,6 +39,7 @@ static inline void *HOST(u32 a, int write)
     if (p - 0x1F800000u < 0x400u) return rr_spad + (p & 0x3FF);
     return rt_bad(a, write);
 }
+#endif
 /* lw/lh/sw/sh are always aligned on the PlayStation (a misaligned one is an exception there), and the translated
  * code has no lwl/lwr: plain SH-4 loads and stores. (Through memcpy, GCC made byte accesses of them, since the
  * pointer's alignment is unknown: four loads and shifts per word, a good part of a frame on the board.)

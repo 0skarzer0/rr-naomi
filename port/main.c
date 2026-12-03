@@ -94,6 +94,7 @@ int main(int argc, char **argv)
         rr_fatal("rr: bad DATA.ISO\n");
     rr_gpu_init();
     rr_prof_init();
+    rr_mmu_init();
     rr_log("rr: into the game\n");
     rr_game_main();
     rr_fatal("rr: the game returned\n");

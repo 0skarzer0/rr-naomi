@@ -68,9 +68,9 @@ rm -f "$G/gte.c"; python3 "$HERE/tools/gteinline.py" "$WORK/rr-decomp/tools/m0" 
     "$HERE/port/psyq/handwritten.txt" "$G/psyq.c" --ptrs "$G/psyq_ptrs.txt")
 CC=$KOS_CC_BASE/bin/$KOS_CC_PREFIX-gcc
 OC=$KOS_CC_BASE/bin/$KOS_CC_PREFIX-objcopy
-GENFLAGS="$KOS_CFLAGS ${RR_ALIGNCHK:+-DRR_ALIGNCHK} -O2 -w -fno-strict-aliasing -fwrapv -I$HERE/port/psyq -I$G"
+GENFLAGS="$KOS_CFLAGS ${RR_ALIGNCHK:+-DRR_ALIGNCHK} ${RR_NOMMU:+-DRR_NOMMU} ${RR_GENOPT:--Os} -w -fno-strict-aliasing -fwrapv -I$HERE/port/psyq -I$G"
 for f in psyq psx_relocs; do $CC $GENFLAGS -c "$G/$f.c" -o "$B/$f.o"; done
-for f in "$HERE"/port/*.c; do $CC $KOS_CFLAGS $SSP ${RR_CHECK:+-DRR_CHECK} ${RR_PROF:+-DRR_PROF} -O2 -Wall -Wno-unused -I"$HERE/port" -c "$f" -o "$B/$(basename "$f" .c).o"; done
+for f in "$HERE"/port/*.c; do $CC $KOS_CFLAGS $SSP ${RR_CHECK:+-DRR_CHECK} ${RR_PROF:+-DRR_PROF} ${RR_NOMMU:+-DRR_NOMMU} -O2 -Wall -Wno-unused -I"$HERE/port" -c "$f" -o "$B/$(basename "$f" .c).o"; done
 # the game's main (and its __main) become rr_game_main: KallistiOS's main is ours
 $OC --redefine-sym _main=_rr_game_main --redefine-sym ___main=_rr_game___main "$WORK/obj/game.o" "$B/game.o"
 $CC $KOS_LDFLAGS -o "$WORK/rr.elf" "$B"/*.o "$G/psx_syms.ld" $KOS_LIBS -lm 2> "$WORK/link.log" ||

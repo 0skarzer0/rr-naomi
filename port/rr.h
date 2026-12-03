@@ -26,6 +26,7 @@ void rr_fatal(const char *fmt, ...) __attribute__((format(printf, 1, 2), noretur
 
 /* psx_rt.c */
 int psx_load_exe(const void *exe, uint32_t size);
+void rr_mmu_init(void);
 #ifdef RR_CHECK
 void rr_check(const char *where);   /* RR_CHECK=1 bash build_rr.sh: was a tenth of a frame's time, so off by default */
 #else
