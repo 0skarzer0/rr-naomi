@@ -163,6 +163,15 @@
 
 ## Siguiente
 
-1. Que el usuario confirme en el mueble el cielo (rectángulo), las líneas azules, el coche negro y que los récords
-   siguen tras apagar.
-2. Los circuitos extra (al revés) siguen pidiendo ganar los cuatro: `D_801733C0 |= 0xF` los abriría, si los quiere.
+2026-12-04: circuitos extra abiertos también (`D_801733C0 |= 0xF` cada cuadro), a petición del usuario.
+
+1. **El rectángulo del cielo sigue en placa** (el usuario, 2026-12-04, con el descarte de polígonos fuera de pantalla
+   y los bins de 32 ya puestos): no era (solo) eso. Siguientes pruebas, en placa, en la demo tras el puente colgante
+   (coche rojo y amarillo juntos, cielo al fondo): (a) `pvr_get_stats` / tamaño usado del vertex buffer por cuadro
+   (1 MB; ¿se llena?); (b) recortar en el SH-4 los polígonos que se salen mucho de la pantalla (vértices hasta ±2046 o
+   y = -1126: la PowerVR real puede rasterizar mal coordenadas tan grandes; Flycast no); (c) descartar el polígono de
+   cielo sospechoso con `RR_GPULOG` (`gl top`) y ver si desaparece. Pista: ocupa las dos filas de tiles de arriba.
+2. **Las líneas azules siguen** con todos los opacos crecidos un píxel. Mirar si las grietas son entre polígonos
+   semitransparentes o con textura de ventana (no crecen), o si es la rasterización de la PowerVR con vértices con
+   decimales (probar redondear x/y a 1/16 de píxel antes de mandarlos).
+3. Que el usuario confirme el coche negro y que los récords siguen tras apagar.

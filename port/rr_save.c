@@ -136,6 +136,7 @@ void rr_save_frame(void)
     int32_t *cars = rr_ptr(0x80173300);
 
     *(int16_t *) rr_ptr(0x801D77D8) = 1;  /* the black car */
+    *(int16_t *) rr_ptr(0x801733C0) |= 0xF;   /* the 4 courses won: the 4 extra ones open (func_8001F0FC) */
 #ifdef RR_TESTCAR
     *(int16_t *) rr_ptr(0x8007C25A) = RR_TESTCAR;         /* (test) the car chosen, always: -1 = the black one */
 #endif
