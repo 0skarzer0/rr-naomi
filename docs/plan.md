@@ -45,8 +45,30 @@
     hacen falta si PsyQ se sustituye entera.
   - Quedan **125 funciones de biblioteca** por dar (`work/gen/psyq_needed.txt`): las de PsyQ y unas pocas de libc.
 
+- 2026-12-03 (tarde): **arranca en Flycast** hasta la pantalla de título (bandera ondeando) y la demo, que corre por el
+  túnel en 3D. Lo que lo hace posible (`build_rr.sh` pasos 5-6):
+  - `tools/psyq2c.py`: las 77 funciones de PsyQ que solo calculan (GTE, primitivas, `AddPrim`, `rsin`…) traducidas de
+    MIPS a C con `tools/recomp.py` y el GTE por software (`tools/m0/gte.c`) de rr-decomp; las 57 que tocan hardware
+    escritas a mano en `port/` (`port/psyq/handwritten.txt`). Los 61 punteros a PsyQ que hay en los datos apuntan a
+    esas funciones o a una trampa que avisa (en el SH-4 una dirección de código de la PlayStation es la ROM de
+    arranque: la placa se reiniciaría).
+  - `port/rr_cd.c` (la pista de datos en RAM), `port/rr_gpu.c` (la tabla de orden → listas OP/TR de la PVR, VRAM de
+    la PlayStation emulada para las texturas de 4/8/16 bits, paletas por frame y, si se acaban, la página ya
+    convertida a 16 bits), `port/rr_sys.c` (neGcon desde el mando de Dreamcast que da el residente, sin tarjeta, sin
+    sonido).
+  - Perfiles `rr` y `rr_dbg` en dc2naomi (`tools/games.py`), mapa de mandos `wheel`. Con `rr`, en Flycast: logo,
+    "NOW LOADING" (el Galaxian), título con "PUSH START BUTTON" y la demo entera (coches, túnel, montaña). Con
+    `rr_dbg` la pantalla de DIAG del residente sale cada pocos segundos (no es un cuelgue).
+  - Fallo encontrado: `CdSearchFile` escribía 24 bytes por `CdlFILE` (son 20) y pisaba la dirección de retorno de la
+    función que busca los 8 ficheros → salto a 0 → la BIOS de NAOMI arrancaba de nuevo. Para verlo: el registro del
+    port también va a un anillo en RAM (`RRLOG!!`, `tools/ramlog.py`) y al puerto serie, y un Flycast local que avisa
+    cuando el código de la RAM salta al área 0.
+
 ## Siguiente
 
-Paso 4: `port/` con PsyQ sobre KallistiOS hasta que arranque en Flycast. Orden: arranque (`psx_ram`, copiar y
-relocalizar, llamar a `main`), CD (ficheros de la imagen), libgpu → PVR (primero solo la tabla de orden y los
-polígonos planos), libgte, mando; el sonido y la música después.
+1. Colores y transparencias contra capturas de la PlayStation; la pantalla gigante de la salida (sale en magenta:
+   la imagen que el juego copia en VRAM con `StoreImage`/`LoadImage`).
+2. Las paletas por frame se acaban en la carrera (cientos de CLUT): ahora van a texturas de 16 bits en caché; mirar
+   cuánto cuesta en la placa.
+3. Mando (neGcon desde volante y pedales del mueble), música (12 pistas `.ape` → ADPCM), sonido (`RR.VH`/`RR.VB`).
+4. Probar en la placa.

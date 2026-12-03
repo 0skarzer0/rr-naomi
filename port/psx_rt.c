@@ -1,0 +1,100 @@
+/*
+ * psx_rt.c - the PlayStation's memory on the SH-4.
+ *
+ * psx_ram imitates the PlayStation's 2 MB of RAM: every data symbol of the game (D_80xxxxxx) is placed in it by
+ * the link (work/gen/psx_syms.ld, tools/psxsyms.py), and at start-up PSX.EXE's image (rodata, data) is copied to
+ * 0x10000 and its pointers rebased (work/gen/psx_relocs.c). The game's code is the compiled C, not the MIPS bytes
+ * that also land in the array.
+ *
+ * psx_ram must lie in the first 16 MB of the SH-4's RAM: the ordering tables link primitives by the low 24 bits
+ * of their address, as on the PlayStation, and the GPU code rebuilds the pointer with 0x8C000000 (rr_gpu.c).
+ */
+#include <kos.h>
+#include <stdint.h>
+#include <string.h>
+#include "rr.h"
+
+uint8_t psx_ram[0x200000] __attribute__((aligned(64)));
+uint8_t rr_spad[1024] __attribute__((aligned(32)));
+uint32_t g_sp = 0x801FFF00;     /* the stack of the translated PsyQ code, at the top of the PlayStation's RAM */
+uint32_t COP0[32];
+
+extern const uint32_t psx_text_size;
+extern const uint32_t psx_ram_relocs_n, psx_ram_relocs[];
+extern const uint32_t psx_func_relocs_n;
+extern const struct { uint32_t off; void *fn; } psx_func_relocs[];
+extern const uint32_t psx_psyq_relocs_n;
+extern const struct { uint32_t off; void *fn; } psx_psyq_relocs[];
+
+void *rt_bad(uint32_t a, int write)
+{
+    static uint32_t scratch[4];
+    static int count;
+
+    if (count < 32) {
+        rr_log("rr: %s of a bad address 0x%08lX (from %p)\n", write == 2 ? "call" : write ? "write" : "read",
+               (unsigned long) a, __builtin_return_address(0));
+        count++;
+    }
+    return scratch;
+}
+
+uint32_t psx_syscall(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
+{
+    rr_log("rr: syscall %lu\n", (unsigned long) a0);
+    (void) a1; (void) a2; (void) a3;
+    return 0;
+}
+
+int psx_load_exe(const void *exe, uint32_t size)
+{
+    const uint8_t *e = exe;
+    uint32_t i, t_addr, t_size;
+
+    if (size < 0x800 || memcmp(e, "PS-X EXE", 8) != 0)
+        return -1;
+    memcpy(&t_addr, e + 0x18, 4);
+    memcpy(&t_size, e + 0x1C, 4);
+    if (t_addr != 0x80010000 || t_size != psx_text_size || 0x800 + t_size > size)
+        return -2;
+    memset(psx_ram, 0, sizeof(psx_ram));
+    memcpy(psx_ram + 0x10000, e + 0x800, t_size);
+    for (i = 0; i < psx_ram_relocs_n; i++) {
+        uint32_t *w = (uint32_t *) (psx_ram + psx_ram_relocs[i]);
+        *w = (uint32_t) (uintptr_t) (psx_ram + (*w & 0x1FFFFF));
+    }
+    for (i = 0; i < psx_func_relocs_n; i++)
+        *(uint32_t *) (psx_ram + psx_func_relocs[i].off) = (uint32_t) (uintptr_t) psx_func_relocs[i].fn;
+    for (i = 0; i < psx_psyq_relocs_n; i++)
+        *(uint32_t *) (psx_ram + psx_psyq_relocs[i].off) = (uint32_t) (uintptr_t) psx_psyq_relocs[i].fn;
+    rr_log("rr: PSX.EXE in psx_ram (%p): %lu bytes, %lu RAM pointers, %lu function pointers\n", (void *) psx_ram,
+           (unsigned long) t_size, (unsigned long) psx_ram_relocs_n, (unsigned long) psx_func_relocs_n);
+    return 0;
+}
+
+/* Debugging aid: a sample of the program's own code, checked from the PsyQ entry points (rr_check): the first one
+ * that finds it changed is logged, with the place before it. */
+
+static uint32_t chk_snap[256];
+static const char *chk_last = "start";
+static int chk_state;           /* 0 not armed, 1 armed, 2 already reported */
+
+void rr_check(const char *where)
+{
+    const uint32_t *t = (const uint32_t *) 0x8c010000;
+    uint32_t n = ((uint32_t) (uintptr_t) &_etext - 0x8c010000) / 4, i, step = n / 256;
+
+    if (chk_state == 0) {
+        for (i = 0; i < 256; i++)
+            chk_snap[i] = t[i * step];
+        chk_state = 1;
+    } else if (chk_state == 1) {
+        for (i = 0; i < 256; i++)
+            if (t[i * step] != chk_snap[i]) {
+                rr_log("rr: CODE CHANGED at %p, seen in %s (before: %s)\n", (void *) &t[i * step], where, chk_last);
+                chk_state = 2;
+                break;
+            }
+    }
+    chk_last = where;
+}

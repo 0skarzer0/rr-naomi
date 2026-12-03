@@ -7,15 +7,19 @@ compilarlas, dan el `PSX.EXE` original byte a byte. El método es el de
 parcheada para NAOMI (`NAOMI_HOST`) y [dc2naomi](https://github.com/0skarzer0/dc2naomi) lo empaqueta como imagen de
 NAOMI.
 
-**Estado (2026-12-03):** recién empezado. Comprobado que la descompilación vuelve a dar el ejecutable original con el
-disco del usuario. Plan y estado en [docs/plan.md](docs/plan.md).
+**Estado (2026-12-03):** arranca **en Flycast** (todavía no probado en la placa): título y demo en 3D. Sin sonido ni
+música, mando sin probar. Plan y estado en [docs/plan.md](docs/plan.md).
+
+Uso (en WSL o Ubuntu): `D2N=ruta/a/dc2naomi bash build_rr.sh "CARPETA_DEL_DISCO"` → `build/rr_dc2naomict.bin`.
 
 ## Qué hace falta
 
 - Tu disco: **Ridge Racer (Japón), SLPS-00001**. `PSX.EXE` con sha1 `31ec5d3616a0fdb456da27a984fc5b92259ff1f6`.
   En este repositorio no hay nada con copyright: ni el ejecutable, ni datos o música del disco, ni BIOS o imágenes.
-- Ubuntu 22.04 (vale WSL) con el dc-chain de KallistiOS en `/opt/toolchains/dc/sh-elf`, git, binutils-mips-linux-gnu y
-  python3 ≥ 3.10 con venv.
+- Ubuntu 22.04 (vale WSL) con el dc-chain de KallistiOS en `/opt/toolchains/dc/sh-elf`, git, binutils-mips-linux-gnu,
+  7z y python3 ≥ 3.10 con venv; KallistiOS 9926b70a con el parche `NAOMI_HOST` de
+  [dkr-naomi](https://github.com/0skarzer0/dkr-naomi) (`KOS=`, por defecto `~/dkr-build/kos-dkr`) y, para la imagen,
+  la KallistiOS `KOS_SUBARCH=naomi` del loader de dc2naomi (`KOS_NAOMI_ENV=`).
 
 ## Agradecimientos
 

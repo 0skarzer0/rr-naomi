@@ -1,0 +1,79 @@
+# PsyQ functions written by hand in port/ (they drive hardware, or go through the GPU driver's table of function
+# pointers). Everything else the game calls is translated from MIPS by tools/psyq2c.py.
+# Names are those of rr-decomp's full listing (build/m0/asm); the game's own name is in the comment.
+
+# libgpu / libetc
+SetVideoMode        # func_80045440 (ResetGraph in main)
+ClearOTagR          # func_80045AEC
+DrawOTag            # func_80045BEC
+PutDrawEnv          # func_80045C44
+PutDispEnv          # func_80045D64
+VSync               # func_80048D60
+func_80045750       # SetDispMask (through the GPU driver)
+func_80045790       # DrawSync
+func_80045854       # LoadImage
+func_800458B8       # StoreImage
+
+# libcd
+func_800534D8       # CdInit
+func_80051E30       # CdControl
+func_80051EF0       # CdControlB
+func_80051E94       # CdControlF
+func_80054264       # CdGetToc2
+func_800520CC       # CdMix
+func_80051F8C       # CdRead
+func_80051CAC       # CdReadSync
+func_80051C8C       # CdReady
+func_80051C6C       # CdSync
+func_80053788       # CdSearchFile
+
+# libsnd / libspu (silent for now)
+func_8004DF6C       # SsSetMVol
+func_80051B24       # SsSetSerialAttr
+func_8004DFC4       # SsSetSerialVol
+func_8004D3E0       # SsUtReverbOff
+func_8004D3C0       # SsUtReverbOn
+func_8004D470       # SsUtSetReverbDepth
+func_8004D400       # SsUtSetReverbType
+func_8004BE7C       # SsVabTransBody
+func_8004C0B8       # SsVabTransCompleted
+func_8004BA7C
+func_8004C380
+func_8004C74C
+func_8004C8AC
+func_8004D328
+func_8004D8C4
+func_8004D9B4
+func_8004DB58
+func_8004DC34
+func_8004E178
+
+# pads, memory card, BIOS
+InitPAD2
+StartPAD2
+InitCARD2
+StartCARD2
+_bu_init
+bios_open
+bios_read
+bios_write
+bios_close
+bios_rename
+bios_format
+bios_exit
+firstfile2
+nextfile
+SetMem
+EnterCriticalSection
+ExitCriticalSection
+
+# BIOS C library, reached from translated code
+rand
+strcmp
+strcpy
+strncmp
+strlen
+memmove
+memchr
+printf
+putchar

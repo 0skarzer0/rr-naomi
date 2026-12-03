@@ -7,6 +7,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 DISC=${1:?usage: build_rr.sh DISC_DIR}
 WORK=${WORK:-$HERE/work}
 SHBIN=${SHBIN:-/opt/toolchains/dc/sh-elf/bin}
+KOS=${KOS:-$HOME/dkr-build/kos-dkr}                  # KallistiOS 9926b70a + NAOMI_HOST (as in dkr-naomi / fzerox-naomi)
+KOS_NAOMI_ENV=${KOS_NAOMI_ENV:-/opt/toolchains/dc/kos-naomi/environ.sh}  # KOS_SUBARCH=naomi, for the dc2naomi loader
+# D2N: a dc2naomi clone; if given, step 6 also makes the NAOMI image ($OUT, profile $PROFILE, default rr)
 DECOMP_URL=https://github.com/kazuyette/rr-decomp.git
 DECOMP_REV=3b42b36
 EXE_SHA1=31ec5d3616a0fdb456da27a984fc5b92259ff1f6
@@ -54,4 +57,33 @@ python3 "$HERE/tools/psxsyms.py" "$WORK/disc/PSX.EXE" "$WORK/rr-decomp" "$WORK/o
 grep -v '^D_' "$WORK/obj/undef.txt" > "$WORK/gen/psyq_needed.txt" || true
 echo "game.o: $("$SHBIN"/sh-elf-size "$WORK/obj/game.o" | tail -1 | awk '{print $1}') bytes of code;" \
      "$(wc -l < "$WORK/gen/psyq_needed.txt") library functions still to provide (work/gen/psyq_needed.txt)"
-# 5. (to do) port/: PsyQ on KallistiOS, link, disc image with dc2naomi.
+
+# 5. PsyQ: the libraries that only compute, translated from the MIPS (psyq2c, with rr-decomp's recompiler and
+#    GTE); the ones that touch the hardware, by hand in port/. Then KallistiOS, the link and 1ST_READ.BIN.
+set +u; source "$KOS/environ.sh"; set -u
+G=$WORK/gen; B=$WORK/obj/port; rm -rf "$B"; mkdir -p "$B"
+cp "$WORK/rr-decomp/tools/m0/gte.c" "$WORK/rr-decomp/tools/m0/gte.h" "$G/"
+(cd "$WORK/rr-decomp" && "$WORK/venv/bin/python3" "$HERE/tools/psyq2c.py" "$WORK/rr-decomp" "$G/psyq_needed.txt" \
+    "$HERE/port/psyq/handwritten.txt" "$G/psyq.c" --ptrs "$G/psyq_ptrs.txt")
+CC=$KOS_CC_BASE/bin/$KOS_CC_PREFIX-gcc
+OC=$KOS_CC_BASE/bin/$KOS_CC_PREFIX-objcopy
+GENFLAGS="$KOS_CFLAGS -O2 -w -fno-strict-aliasing -fwrapv -I$HERE/port/psyq -I$G"
+for f in psyq gte psx_relocs; do $CC $GENFLAGS -c "$G/$f.c" -o "$B/$f.o"; done
+for f in "$HERE"/port/*.c; do $CC $KOS_CFLAGS -O2 -Wall -Wno-unused -I"$HERE/port" -c "$f" -o "$B/$(basename "$f" .c).o"; done
+# the game's main (and its __main) become rr_game_main: KallistiOS's main is ours
+$OC --redefine-sym _main=_rr_game_main --redefine-sym ___main=_rr_game___main "$WORK/obj/game.o" "$B/game.o"
+$CC $KOS_LDFLAGS -o "$WORK/rr.elf" "$B"/*.o "$G/psx_syms.ld" $KOS_LIBS -lm 2> "$WORK/link.log" ||
+  { grep -m60 "undefined reference\|error" "$WORK/link.log" | sed 's/.*undefined reference to/  missing/' | sort -u; exit 1; }
+"$KOS_CC_BASE/bin/$KOS_CC_PREFIX-nm" "$WORK/rr.elf" | awk '/ _end$| _psx_ram$/{print "  " $3 " = 0x" $1}'
+
+# 6. The disc as files (dc2naomi's "rebuild" layout) and the NAOMI image.
+DISC=$WORK/naomi-disc; rm -rf "$DISC"; mkdir -p "$DISC"
+[ -x "$KOS/utils/makeip/makeip" ] || make -C "$KOS/utils/makeip"
+"$KOS/utils/makeip/makeip" "$HERE/ip.txt" "$DISC/IP.BIN" >/dev/null
+$OC -O binary -R .stack "$WORK/rr.elf" "$DISC/1ST_READ.BIN"
+cp "$WORK/disc/PSX.EXE" "$DISC/"; cp "$WORK/disc/data.iso" "$DISC/DATA.ISO"
+ls -la "$DISC"
+if [ -n "${D2N:-}" ]; then
+  OUT=$(realpath -m "${OUT:-$HERE/build/${PROFILE:-rr}_dc2naomict.bin}"); mkdir -p "$(dirname "$OUT")"
+  (cd "$D2N" && set +u && source "$KOS_NAOMI_ENV" && REBUILD=1 ./build.sh "${PROFILE:-rr}" "$DISC" "$OUT")
+fi
