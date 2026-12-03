@@ -121,59 +121,62 @@ static pvr_ptr_t get_texture(int tpage, int *fmt)
     return t->mem;
 }
 
-/* Palette banks: the half of the palette RAM this frame writes (512 entries = 32 banks of 16). */
-static int pal_half;
-static u16 pal_clut[32];                  /* CLUT word of each 16-entry bank in use, 0xFFFF = free */
-static uint8_t pal_kind[32];              /* 4 = 4-bit, 8 = start of an 8-bit block, 9 = rest of it */
+/* Palette banks: all 1024 entries of the palette RAM (64 banks of 16), filled again every frame. DrawOTag waits for
+ * the previous frame's render to finish before writing them (pvr_wait_render_done). */
+#define NBANK 64
+static u16 pal_clut[NBANK];               /* CLUT word of each 16-entry bank in use */
+static uint8_t pal_kind[NBANK];           /* 0 free, 4 = 4-bit, 8 = start of an 8-bit block, 9 = rest of it */
 static int pal_overflow;
+static u32 stat_conv, stat_clut4, stat_clut8, stat_direct;
 
 static void pal_reset(void)
 {
     memset(pal_clut, 0xFF, sizeof(pal_clut));
     memset(pal_kind, 0, sizeof(pal_kind));
-    pal_half ^= 1;
 }
 
 static void pal_load(int bank, u16 clut, int n)
 {
     int cx = (clut & 0x3F) * 16, cy = (clut >> 6) & 511, i;
-    u32 base = (u32) (pal_half * 512 + bank * 16);
+    u32 base = (u32) (bank * 16);
     for (i = 0; i < n; i++) {
         u16 c = vram[cy][(cx + i) & 1023];
         pvr_set_pal_entry(base + (u32) i, c == 0 ? 0 : (u32) (0x8000 | ((c & 0x1F) << 10) | (c & 0x3E0) | ((c >> 10) & 0x1F)));
     }
 }
 
-/* -> texture format bits selecting the palette */
+/* -> texture format bits selecting the palette, or -1 when they are used up */
 static int pal_get(u16 clut, int depth)
 {
     int b;
     if (depth == 0) {
-        for (b = 0; b < 32; b++)
+        for (b = 0; b < NBANK; b++)
             if (pal_kind[b] == 4 && pal_clut[b] == clut)
-                return PVR_TXRFMT_4BPP_PAL(pal_half * 32 + b);
-        for (b = 0; b < 32; b++)
+                return PVR_TXRFMT_4BPP_PAL(b);
+        for (b = 0; b < NBANK; b++)
             if (pal_kind[b] == 0) {
                 pal_kind[b] = 4;
                 pal_clut[b] = clut;
+                stat_clut4++;
                 pal_load(b, clut, 16);
-                return PVR_TXRFMT_4BPP_PAL(pal_half * 32 + b);
+                return PVR_TXRFMT_4BPP_PAL(b);
             }
     } else {
-        for (b = 0; b < 32; b += 16)
+        for (b = 0; b < NBANK; b += 16)
             if (pal_kind[b] == 8 && pal_clut[b] == clut)
-                return PVR_TXRFMT_8BPP_PAL(pal_half * 2 + b / 16);
-        for (b = 16; b >= 0; b -= 16) {
+                return PVR_TXRFMT_8BPP_PAL(b / 16);
+        for (b = NBANK - 16; b >= 0; b -= 16) {     /* 8-bit blocks from the top, 4-bit banks from the bottom */
             int i, free = 1;
             for (i = 0; i < 16; i++)
                 free &= pal_kind[b + i] == 0;
             if (free) {
                 pal_kind[b] = 8;
+                stat_clut8++;
                 for (i = 1; i < 16; i++)
                     pal_kind[b + i] = 9;
                 pal_clut[b] = clut;
                 pal_load(b, clut, 256);
-                return PVR_TXRFMT_8BPP_PAL(pal_half * 2 + b / 16);
+                return PVR_TXRFMT_8BPP_PAL(b / 16);
             }
         }
     }
@@ -186,6 +189,7 @@ static int pal_get(u16 clut, int depth)
 #define NDIRECT 24
 static struct { pvr_ptr_t mem; int tpage; u16 clut; u32 version; u32 used; int valid; } direct[NDIRECT];
 static u32 direct_clock;
+
 
 static pvr_ptr_t get_direct(int tpage, u16 clut)
 {
@@ -209,6 +213,7 @@ static pvr_ptr_t get_direct(int tpage, u16 clut)
     }
 load:
     i = best;
+    stat_conv++;
     if (direct[i].mem == NULL && (direct[i].mem = pvr_mem_malloc(131072)) == NULL)
         return NULL;
     for (x = 0; x < (d == 0 ? 16 : 256); x++) {
@@ -297,7 +302,7 @@ static void emit(const vtx_t *v, int n, int textured, int tpage, u16 clut, int s
             int pf = pal_get(clut, depth);
             if (pf >= 0)
                 fmt |= pf;
-            else if ((tex = get_direct(tpage, clut)) != NULL)
+            else if (stat_direct++, (tex = get_direct(tpage, clut)) != NULL)
                 fmt = PVR_TXRFMT_ARGB1555;
             else
                 textured = 0;
@@ -546,6 +551,7 @@ u32 psx_DrawOTag(ARGS)
     n_op = n_tr = 0;
     last_op.valid = last_tr.valid = 0;
     cur_z = 1.0f;
+    pvr_wait_render_done();     /* the palettes and textures of the frame before are no longer in use */
     pal_reset();
     while (p && guard++ < 200000) {
         u32 tag = *p, len = tag >> 24, next = tag & 0xFFFFFF;
@@ -559,6 +565,10 @@ u32 psx_DrawOTag(ARGS)
     if ((++stat_frames & 255) == 1)
         rr_log("rr: frame %lu: %lu prims, op %d tr %d, %d queue overflows, %d palette overflows\n",
                (unsigned long) stat_frames, (unsigned long) stat_prims, n_op, n_tr, q_full, pal_overflow);
+    if ((stat_frames & 255) == 1)
+        rr_log("rr: f%lu clut4 %lu clut8 %lu direct prims %lu, conversions %lu\n", (unsigned long) stat_frames,
+               (unsigned long) stat_clut4, (unsigned long) stat_clut8, (unsigned long) stat_direct, (unsigned long) stat_conv);
+    stat_clut4 = stat_clut8 = stat_direct = stat_conv = 0;
     stat_prims = 0;
     return 0;
 }

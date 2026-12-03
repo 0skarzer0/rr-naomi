@@ -59,7 +59,27 @@ void rr_pad_poll(void)
     rx[1] = 0x23;
     rx[2] = (uint8_t) (b >> 8);
     rx[3] = (uint8_t) b;
-    rx[4] = (uint8_t) (st->joyx + 128);
+    {
+        /* The game turns as much as twist - 128 beyond its dead zone, up to the maximum of its sensitivity setting
+         * (func_8002E778: D_800771CC[D_801733D0], 25 by default; dead zone D_80074358[D_8012D0B0][0]): a neGcon is
+         * only twisted that far. The wheel's whole travel is spread over that, with a dead zone of its own (the
+         * centre of a wheel, or of Flycast's keyboard, is a few units off). */
+        int x = st->joyx, dz = 8;
+        int max = *(int16_t *) rr_ptr(0x800771CC + 2 * (uint32_t) *(int16_t *) rr_ptr(0x801733D0));
+        int gdz = *(uint16_t *) rr_ptr(0x80074358 + 4 * (uint32_t) *(int16_t *) rr_ptr(0x8012D0B0));
+        int t = x > dz ? x - dz : x < -dz ? x + dz : 0;
+
+        t = t * max / (127 - dz);
+        if (t > 0)
+            t += gdz;
+        else if (t < 0)
+            t -= gdz;
+        if (x >= 120)                               /* full lock still selects in the menus (>= 0xA3, < 0x5E) */
+            t = 127;
+        else if (x <= -120)
+            t = -128;
+        rx[4] = (uint8_t) (128 + (t > 127 ? 127 : t < -128 ? -128 : t));
+    }
     rx[5] = (uint8_t) st->rtrig;                    /* I */
     rx[6] = (uint8_t) st->ltrig;                    /* II */
     rx[7] = (st->buttons & CONT_Y) ? 0xFF : 0;      /* L */

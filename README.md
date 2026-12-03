@@ -7,8 +7,8 @@ compilarlas, dan el `PSX.EXE` original byte a byte. El método es el de
 parcheada para NAOMI (`NAOMI_HOST`) y [dc2naomi](https://github.com/0skarzer0/dc2naomi) lo empaqueta como imagen de
 NAOMI.
 
-**Estado (2026-12-03):** arranca **en Flycast** (todavía no probado en la placa): título y demo en 3D. Sin sonido ni
-música, mando sin probar. Plan y estado en [docs/plan.md](docs/plan.md).
+**Estado (2026-12-03):** se juega **en Flycast** (todavía no probado en la placa): título, demo, menú y carrera con
+volante y pedales (el mando de Dreamcast que da el residente). Sin sonido ni música. Plan y estado en [docs/plan.md](docs/plan.md).
 
 Uso (en WSL o Ubuntu): `D2N=ruta/a/dc2naomi bash build_rr.sh "CARPETA_DEL_DISCO"` → `build/rr_dc2naomict.bin`.
 

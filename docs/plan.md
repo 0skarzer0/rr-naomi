@@ -64,11 +64,19 @@
     port también va a un anillo en RAM (`RRLOG!!`, `tools/ramlog.py`) y al puerto serie, y un Flycast local que avisa
     cuando el código de la RAM salta al área 0.
 
+- 2026-12-03 (noche): **se juega en Flycast** con el mando: START pasa título y menú, cuenta atrás, el acelerador (I)
+  lleva el coche a más de 100 km/h, adelanta y pasa el CHECKPOINT. Dos arreglos:
+  - Paletas: los 64 bancos de la PVR (16 colores, o 256 en bloques de 16 desde arriba) se reparten de nuevo en cada
+    frame, tras `pvr_wait_render_done()`; antes se acababan y casi todo iba a texturas de 16 bits en caché, y la
+    carrera parecía parada (era lentísima). Ahora 0 desbordes.
+  - Volante: el juego gira `twist - 128` (menos su zona muerta) hasta el máximo de la sensibilidad (25 por defecto,
+    `func_8002E778`); el centro del mando (122 en Flycast) ya era girar un 16 % a la izquierda y el coche se iba al
+    muro. El recorrido entero del volante se reparte ahora sobre ese máximo, con zona muerta propia; los extremos
+    siguen dando izquierda/derecha en los menús.
+
 ## Siguiente
 
 1. Colores y transparencias contra capturas de la PlayStation; la pantalla gigante de la salida (sale en magenta:
    la imagen que el juego copia en VRAM con `StoreImage`/`LoadImage`).
-2. Las paletas por frame se acaban en la carrera (cientos de CLUT): ahora van a texturas de 16 bits en caché; mirar
-   cuánto cuesta en la placa.
-3. Mando (neGcon desde volante y pedales del mueble), música (12 pistas `.ape` → ADPCM), sonido (`RR.VH`/`RR.VB`).
-4. Probar en la placa.
+2. Música (12 pistas `.ape` → ADPCM), sonido (`RR.VH`/`RR.VB`).
+3. Probar en la placa (volante y pedales del mueble; velocidad con paletas por frame).
