@@ -63,7 +63,8 @@ def resolve(name):
     return name
 
 
-LIBC = {"memcpy", "memmove", "memset", "__movmem_i4_even", "__sdivsi3_i4i", "rr_spad", "printf", "sprintf"}
+LIBC = {"memcpy", "memmove", "memset", "__movmem_i4_even", "__sdivsi3_i4i", "rr_spad", "printf", "sprintf",
+        "__stack_chk_guard", "__stack_chk_fail"}   # the last two only with RR_SSP
 needed = [l.strip() for l in open(needed_path) if l.strip() and l.strip() not in LIBC and not l.startswith("#")]
 alias = {n: resolve(n) for n in needed}   # game name -> listing name
 hand = {l.split("#")[0].strip() for l in open(hand_path) if l.split("#")[0].strip()}

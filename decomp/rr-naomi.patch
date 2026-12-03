@@ -46,6 +46,13 @@
          i1 = m % n;
          s0 = &D_801733D8[i0];
          s1 = &D_801733D8[i1];
+--- a/src/fn/func_8001D5D4.c
++++ b/src/fn/func_8001D5D4.c
+@@ -4,3 +4,3 @@
+ void func_8001D5D4(s32 x, s32 y, s32 idx, s32 val) {
+-    char buf[32];
++    char buf[96]; /* rr-naomi: the song title is written from buf + 20 and runs past 32 (harmless on the PS1) */
+     s32 n = val / 10;
 --- a/src/fn/func_8002362C.c
 +++ b/src/fn/func_8002362C.c
 @@ -19,9 +19,9 @@

@@ -47,6 +47,16 @@ void rr_fatal(const char *fmt, ...)
         thd_sleep(1000);
 }
 
+#ifdef RR_SSP
+/* RR_SSP=1 bash build_rr.sh: the game's C built with -fstack-protector-all. A function that writes past its locals
+ * says where it is (the return address points into it) instead of returning to rubbish. */
+uintptr_t __stack_chk_guard = 0x5A3C0FF1;
+void __stack_chk_fail(void)
+{
+    rr_fatal("rr: stack smashed, in the function at %08lX\n", (unsigned long) __builtin_return_address(0));
+}
+#endif
+
 static void *load_whole(const char *path, uint32_t *size)
 {
     file_t f = fs_open(path, O_RDONLY);

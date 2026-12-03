@@ -47,6 +47,7 @@ fi
 OBJ=$WORK/obj/game; rm -rf "$OBJ" "$WORK/src"; mkdir -p "$OBJ"
 python3 "$HERE/tools/fixsrc.py" "$WORK/rr-decomp/src/fn" "$WORK/src"
 CFLAGS="-O2 -m4-single -ml -std=gnu89 -fno-strict-aliasing -fwrapv -w -I$WORK/rr-decomp/include -include $HERE/port/include/rr_port.h"
+SSP=""; [ -n "${RR_SSP:-}" ] && SSP="-fstack-protector-all -DRR_SSP" && CFLAGS="$CFLAGS $SSP"   # stack overrun check
 # include_asm.h assembles include/labels.inc by a relative path
 (cd "$WORK/rr-decomp" && ls "$WORK"/src/*.c | xargs -P "$(nproc)" -I{} sh -c '"$0"/sh-elf-gcc '"$CFLAGS"' -c -o "$1"/$(basename {} .c).o {}' "$SHBIN" "$OBJ")
 "$SHBIN"/sh-elf-ld -EL -m shlelf -r -o "$WORK/obj/game.o" "$OBJ"/*.o
@@ -69,7 +70,7 @@ CC=$KOS_CC_BASE/bin/$KOS_CC_PREFIX-gcc
 OC=$KOS_CC_BASE/bin/$KOS_CC_PREFIX-objcopy
 GENFLAGS="$KOS_CFLAGS -O2 -w -fno-strict-aliasing -fwrapv -I$HERE/port/psyq -I$G"
 for f in psyq gte psx_relocs; do $CC $GENFLAGS -c "$G/$f.c" -o "$B/$f.o"; done
-for f in "$HERE"/port/*.c; do $CC $KOS_CFLAGS -O2 -Wall -Wno-unused -I"$HERE/port" -c "$f" -o "$B/$(basename "$f" .c).o"; done
+for f in "$HERE"/port/*.c; do $CC $KOS_CFLAGS $SSP -O2 -Wall -Wno-unused -I"$HERE/port" -c "$f" -o "$B/$(basename "$f" .c).o"; done
 # the game's main (and its __main) become rr_game_main: KallistiOS's main is ours
 $OC --redefine-sym _main=_rr_game_main --redefine-sym ___main=_rr_game___main "$WORK/obj/game.o" "$B/game.o"
 $CC $KOS_LDFLAGS -o "$WORK/rr.elf" "$B"/*.o "$G/psx_syms.ld" $KOS_LIBS -lm 2> "$WORK/link.log" ||

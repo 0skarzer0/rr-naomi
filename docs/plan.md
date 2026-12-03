@@ -74,9 +74,20 @@
     muro. El recorrido entero del volante se reparte ahora sobre ese máximo, con zona muerta propia; los extremos
     siguen dando izquierda/derecha en los menús.
 
+- 2026-12-03 (placa, .251): arranca, pero sin sonido, a ~10 cuadros/s (el juego va a 30) y **se colgaba al ponerse
+  verde el semáforo**. El registro leído en directo (`naomi_live`, `live.py` de naomi-pi-tools) daba un salto a
+  `0x8c005245` ("ER" + NUL sobre una dirección de retorno). Con `RR_SSP=1 bash build_rr.sh` (el C del juego con
+  `-fstack-protector-all`) salió el culpable: `func_8001D5D4` escribe el título de la canción con `sprintf` desde
+  `buf + 20` en un `char buf[32]` y se pasa ("1 RIDGE RACER"); en la PlayStation pisaba huecos del marco, en el SH-4
+  la dirección de retorno. Arreglo en `decomp/rr-naomi.patch` (`buf[96]`; se dibuja igual, cortado a 20). Flycast no
+  lo veía antes porque su dynarec no comprueba saltos a direcciones impares.
+  - Lentitud: las muestras de PC en la placa caen casi todas en el GTE por software (`rtp`, `gte_divide`, `mac123`…)
+    y en los accesos a memoria del PsyQ traducido (`LW`/`SW`/`HOST`).
+
 ## Siguiente
 
 1. Colores y transparencias contra capturas de la PlayStation; la pantalla gigante de la salida (sale en magenta:
    la imagen que el juego copia en VRAM con `StoreImage`/`LoadImage`).
-2. Música (12 pistas `.ape` → ADPCM), sonido (`RR.VH`/`RR.VB`).
-3. Probar en la placa (volante y pedales del mueble; velocidad con paletas por frame).
+2. Velocidad en la placa: GTE y funciones de PsyQ más usadas en C nativo (hoy ~10 cuadros/s de 30).
+3. Música (12 pistas `.ape` → ADPCM), sonido (`RR.VH`/`RR.VB`).
+4. Volante y pedales del mueble.
