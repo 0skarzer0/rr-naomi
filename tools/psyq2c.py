@@ -148,11 +148,13 @@ for nm in sorted(order):
         sys.exit(f"ERROR {nm}: {e}")
     out.append(f"\n/* {nm} @ {d['addr']:08X}, {d['n']} instructions */")
     out.append(body)
-# Entry points with the game's names (translated or hand written: the game calls both the same way).
+# Entry points with the game's names (translated or hand written: the game calls both the same way). HOOKS: the
+# game's calls go to the port's function instead, which may call the translated one (rr_subdiv: port/psyq/gte_fast.c).
+HOOKS = {"func_80044098": "rr_subdiv"}
 for nm in needed:
     out.append(f"u32 {nm}(u32 a0, u32 a1, u32 a2, u32 a3, u32 a4, u32 a5, u32 a6, u32 a7)\n{{\n"
                f"    u32 v; g_sp -= 32; SW(g_sp + 16, a4); SW(g_sp + 20, a5); SW(g_sp + 24, a6); SW(g_sp + 28, a7);\n"
-               f"    v = psx_{alias[nm]}(a0, a1, a2, a3); g_sp += 32; return v;\n}}")
+               f"    v = {HOOKS.get(nm, 'psx_' + alias[nm])}(a0, a1, a2, a3); g_sp += 32; return v;\n}}")
 # PsyQ code addresses held in data.
 if ptrs_path:
     by_addr = {info[nm]["addr"]: "psx_" + nm for nm in order}

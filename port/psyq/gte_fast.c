@@ -361,4 +361,128 @@ void rr_gte_bench(int n)
     gte = save;
 }
 #endif
+
+#ifdef __sh__
+/* ---- rr_subdiv: the faces of the track and the scenery without the subdivision ----
+ *
+ * The game draws each near face through func_80044098 (a PsyQ-style routine in assembler, translated): it cuts the
+ * face into 2^a2 x 2^a3 pieces in model space (INTPL), projects every corner (RTPT) and writes a POLY_FT4 for each
+ * piece that is not wholly off the screen. It is there because the PlayStation's GPU maps textures without
+ * perspective; it was ~40 % of a frame on the board (6 500 projections and as many interpolations).
+ *
+ * The PowerVR maps them with perspective when each vertex carries its depth (z = 1/w). So psyq2c sends the game's
+ * calls here: the four corners are projected (RTPT + RTPS, as the routine's corners), and when all four are in
+ * front of the camera with nothing saturated, one POLY_FT4 goes into the OT as the routine would write it with no
+ * subdivision, the four SZ in rr_quads for rr_gpu.c. Anything else (a face crossing the camera's plane, a
+ * saturated corner) goes to the routine as before.
+ *
+ * rr_gpu.c finds the record from the packet itself: the PlayStation's GPU reads 11 bits of each X and Y, and the 5
+ * above are free. X2's hold 0x15 (never a sign extension), X0, Y0, X1 and Y1's the index (20 bits); the record also
+ * holds the packet's address, checked. */
+u32 psx_func_80044098(u32, u32, u32, u32);
+struct rr_quad { u32 key; u16 sz[4]; };
+#define RR_QUADS 8192
+struct rr_quad rr_quads[RR_QUADS];
+int rr_nquads;                      /* records of the OT being built; rr_gpu.c empties it after DrawOTag */
+u32 rr_sub_quads, rr_sub_orig;      /* faces drawn as one quad / passed to the routine (rr_gpu.c logs them) */
+
+#define RR_XY(x, y, ex, ey) \
+    ((((u32)(x) & 0x7FF) | ((u32)(ex) << 11)) | ((((u32)(y) & 0x7FF) | ((u32)(ey) << 11)) << 16))
+
+u32 rr_subdiv(u32 a0, u32 a1, u32 a2, u32 a3)
+{
+    const s16 *v = PTR(a1 + 8);     /* the corners: SVECTORs at +8, +16, +24, +32 */
+    s32 sx[4], sy[4];
+    u32 sz[4], ot, idx, *o;
+    int i, out;
+
+    if (rr_nquads >= RR_QUADS)
+        goto orig;
+    gte.VX0 = v[0]; gte.VY0 = v[1]; gte.VZ0 = v[2];
+    gte.VX1 = v[4]; gte.VY1 = v[5]; gte.VZ1 = v[6];
+    gte.VX2 = v[8]; gte.VY2 = v[9]; gte.VZ2 = v[10];
+    gte.FLAG = 0;
+    rtpt(1, 0);
+    sx[0] = gte.SX0; sy[0] = gte.SY0; sx[1] = gte.SX1; sy[1] = gte.SY1; sx[2] = gte.SX2; sy[2] = gte.SY2;
+    sz[0] = gte.SZ1; sz[1] = gte.SZ2; sz[2] = gte.SZ3;
+    gte.VX0 = v[12]; gte.VY0 = v[13]; gte.VZ0 = v[14];
+    rtp(&gte.VX0, 1, 0, 1);
+    sx[3] = gte.SX2; sy[3] = gte.SY2; sz[3] = gte.SZ3;
+    /* the routine's packet has the corners as v0, v2, v1, v3 (its rows go along v0-v1 and v2-v3) */
+    i = sx[1]; sx[1] = sx[2]; sx[2] = i;
+    i = sy[1]; sy[1] = sy[2]; sy[2] = i;
+    i = (int)sz[1]; sz[1] = sz[2]; sz[2] = (u32)i;
+    /* a corner behind or too near the camera (SZ saturated, or H / SZ beyond 2), or off the GPU's range */
+    if (gte.FLAG & (F_SZ3 | F_DIV | F_SX2 | F_SY2))
+        goto orig;
+    for (i = 0; i < 4; i++)
+        if (sz[i] < 16)
+            goto orig;
+    /* wholly off the screen, as the routine tests each piece */
+    out = 1;
+    for (i = 0; i < 4; i++) out &= sx[i] > 320;
+    if (out) return a0;
+    out = 1;
+    for (i = 0; i < 4; i++) out &= sx[i] < 0;
+    if (out) return a0;
+    out = 1;
+    for (i = 0; i < 4; i++) out &= sy[i] > 240;
+    if (out) return a0;
+    out = 1;
+    for (i = 0; i < 4; i++) out &= sy[i] < 0;
+    if (out) return a0;
+
+    idx = (u32)rr_nquads++;
+    rr_quads[idx].key = a0 & 0xFFFFFF;
+    for (i = 0; i < 4; i++)
+        rr_quads[idx].sz[i] = (u16)sz[i];
+    rr_sub_quads++;
+    o = PTR(a0);
+    ot = LW(a1 + 4);
+    o[0] = LW(ot) | (2304u << 16);  /* 9 words, linked in front of the OT entry, as the routine does */
+    SW(ot, a0 & 0xFFFFFF);
+    o[1] = LW(a1 + 112);            /* colour and code (0x2C / 0x2D) */
+    o[2] = RR_XY(sx[0], sy[0], idx & 31, (idx >> 5) & 31);
+    o[3] = (LH(a1 + 0) << 16) | LH(a1 + 40);
+    o[4] = RR_XY(sx[1], sy[1], (idx >> 10) & 31, (idx >> 15) & 31);
+    o[5] = (LH(a1 + 2) << 16) | LH(a1 + 44);    /* (UVs: u, v bytes of each corner at +40) */
+    o[6] = RR_XY(sx[2], sy[2], 0x15, 0);
+    o[7] = LH(a1 + 42);
+    o[8] = RR_XY(sx[3], sy[3], 0, 0);
+    o[9] = LH(a1 + 46);
+#ifdef RR_SUBCHK
+    {
+        /* the routine itself, with no subdivision, into a scratch packet: the same words? (the OT entry kept) */
+        static u32 chk[10] __attribute__((aligned(8)));
+        static int bad;
+        void rr_log(const char *, ...);
+        u32 save = LW(ot), r, a = (u32)(uintptr_t)chk;
+        for (i = 0; i < 10; i++)
+            chk[i] = 0;
+        r = psx_func_80044098(a, a1, 0, 0);
+        SW(ot, save);
+        for (i = 1; i < 10; i++) {
+            u32 m = (i == 2 || i == 4 || i == 6 || i == 8) ? 0x07FF07FFu : (i == 7 || i == 9) ? 0xFFFFu : ~0u;
+            if (r != a + 40 || ((chk[i] ^ o[i]) & m)) {
+                if (bad++ < 12) {
+                    int j;
+                    rr_log("rr: subdiv check: word %d, returned +%ld, a2 %lu a3 %lu sz %lu %lu %lu %lu\n", i,
+                           (long)(r - a), (unsigned long)a2, (unsigned long)a3, (unsigned long)sz[0],
+                           (unsigned long)sz[1], (unsigned long)sz[2], (unsigned long)sz[3]);
+                    for (j = 2; j < 10; j += 2)
+                        rr_log("rr:   xy%d %08lx routine %08lx\n", j / 2 - 1, (unsigned long)(o[j] & 0x07FF07FF),
+                               (unsigned long)(chk[j] & 0x07FF07FF));
+                }
+                break;
+            }
+        }
+    }
+#endif
+    return a0 + 40;
+orig:
+    rr_sub_orig++;
+    return psx_func_80044098(a0, a1, a2, a3);
+}
+#undef RR_XY
+#endif
 #undef FITS

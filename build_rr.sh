@@ -71,7 +71,7 @@ rm -f "$G/gte.c"; python3 "$HERE/tools/gteinline.py" "$WORK/rr-decomp/tools/m0" 
     "$HERE/port/psyq/handwritten.txt" "$G/psyq.c" --ptrs "$G/psyq_ptrs.txt")
 CC=$KOS_CC_BASE/bin/$KOS_CC_PREFIX-gcc
 OC=$KOS_CC_BASE/bin/$KOS_CC_PREFIX-objcopy
-GENFLAGS="$KOS_CFLAGS ${RR_ALIGNCHK:+-DRR_ALIGNCHK} ${RR_NOMMU:+-DRR_NOMMU} ${RR_PROF:+-DRR_PROF} ${RR_GENOPT:--Os} -ffunction-sections -w -fno-strict-aliasing -fwrapv -I$HERE/port/psyq -I$G"
+GENFLAGS="$KOS_CFLAGS ${RR_ALIGNCHK:+-DRR_ALIGNCHK} ${RR_NOMMU:+-DRR_NOMMU} ${RR_PROF:+-DRR_PROF} ${RR_SUBCHK:+-DRR_SUBCHK} ${RR_GENOPT:--Os} -ffunction-sections -w -fno-strict-aliasing -fwrapv -I$HERE/port/psyq -I$G"
 for f in psyq psx_relocs; do $CC $GENFLAGS -c "$G/$f.c" -o "$B/$f.o"; done
 for f in "$HERE"/port/*.c; do $CC $KOS_CFLAGS $SSP ${RR_CHECK:+-DRR_CHECK} ${RR_PROF:+-DRR_PROF} ${RR_PROF_CONV:+-DRR_PROF_CONV} ${RR_NOMMU:+-DRR_NOMMU} ${RR_LOGOUT:+-DRR_LOGOUT} -O2 -Wall -Wno-unused -I"$HERE/port" -c "$f" -o "$B/$(basename "$f" .c).o"; done
 # the game's main (and its __main) become rr_game_main: KallistiOS's main is ours
@@ -79,7 +79,10 @@ $OC --redefine-sym _main=_rr_game_main --redefine-sym ___main=_rr_game___main "$
 # the hot functions together (port/hot.txt)
 HOT=$(grep -v '^#' "$HERE/port/hot.txt" | awk 'NF{printf " --rename-section .text.%s=.text.hot.%02d", $1, NR}')
 for o in "$B/game.o" "$B/psyq.o"; do $OC $HOT "$o"; done
-printf 'SECTIONS { .text.hot : { *(SORT(.text.hot.*)) } } INSERT AFTER .text;
+# at a fixed place in the cache's 8 KB (0x11C0, where it fell in the best layout measured on the board, 2026-12-03):
+# it no longer moves with the size of the code before it (a change anywhere else used to move it, and the game's
+# time by up to 6 ms; at 0 it is 6 ms slower)
+printf 'SECTIONS { .text.hot ALIGN(8192) + 0x11C0 : { *(SORT(.text.hot.*)) } } INSERT AFTER .text;
 ' > "$G/hot.ld"   # KallistiOS's script has no .text.hot
 $CC $KOS_LDFLAGS -o "$WORK/rr.elf" "$B"/*.o "$G/psx_syms.ld" -Wl,-T,"$G/hot.ld" $KOS_LIBS -lm 2> "$WORK/link.log" ||
   { grep -m60 "undefined reference\|error" "$WORK/link.log" | sed 's/.*undefined reference to/  missing/' | sort -u; exit 1; }

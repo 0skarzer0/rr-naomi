@@ -256,10 +256,13 @@ load:
 /* ------------------------------------------------------------------------------------------------------------ */
 /* polygon queues, one per PVR list                                                                             */
 
-/* The translucent list (nearly all of a frame: every textured polygon) goes straight to the TA through the store
- * queues as the OT is walked (pvr_dr_target/commit, its list open in DrawOTag). Written to a queue in RAM, each
- * 32-byte vertex cost a cache line fetched before being overwritten, then a copy to the TA. The opaque list, open
- * at the same time, is queued (a few dozen items) and sent after it. */
+/* Every polygon goes to the translucent list, straight to the TA through the store queues as the OT is walked
+ * (pvr_dr_target/commit, the list open in DrawOTag), and is drawn in that order (the list is presorted: KallistiOS's
+ * autosort off) with no depth test: the PlayStation's painter's order, exactly. The depth (z) is then free for the
+ * perspective of the faces that rr_subdiv (port/psyq/gte_fast.c) leaves whole: 1/SZ at each corner, so the PowerVR
+ * maps their textures with perspective, where the PlayStation cut them into pieces; every other polygon has one z
+ * (affine, as on the PlayStation). Opaque ones are drawn with their alpha of 255. (Until 2026-12-03 the opaque
+ * polygons went to the opaque list, queued here, and the order came from a z that grew polygon after polygon.) */
 typedef struct { uint32_t w[8]; } __attribute__((aligned(32))) item_t;
 #define QMAX 4096
 static item_t q_op[QMAX];
@@ -268,6 +271,11 @@ static struct { int valid; pvr_ptr_t tex; int fmt; int semi; } last_op, last_tr;
 static float cur_z;
 
 typedef struct { float x, y, u, v; u32 argb; } vtx_t;
+
+/* port/psyq/gte_fast.c: the faces drawn whole, and the depths of their corners */
+extern struct rr_quad { u32 key; uint16_t sz[4]; } rr_quads[];
+extern int rr_nquads;
+extern u32 rr_sub_quads, rr_sub_orig;
 
 static void push_hdr(int tr, pvr_ptr_t tex, int fmt, int semi)
 {
@@ -286,7 +294,7 @@ static void push_hdr(int tr, pvr_ptr_t tex, int fmt, int semi)
         pvr_poly_cxt_col(&cxt, list);
     cxt.gen.shading = PVR_SHADE_GOURAUD;
     cxt.gen.culling = PVR_CULLING_NONE;
-    cxt.depth.comparison = PVR_DEPTHCMP_GEQUAL;
+    cxt.depth.comparison = tr ? PVR_DEPTHCMP_ALWAYS : PVR_DEPTHCMP_GEQUAL;
     cxt.depth.write = PVR_DEPTHWRITE_ENABLE;
     if (tex) {
         cxt.txr.env = PVR_TXRENV_MODULATEALPHA;
@@ -316,8 +324,9 @@ static void push_hdr(int tr, pvr_ptr_t tex, int fmt, int semi)
         q_op[n_op++] = hdr;
 }
 
-/* One primitive as a strip of 3 or 4 vertices (PlayStation quad order 0,1,2,3 is already a strip). */
-static void emit(const vtx_t *v, int n, int textured, int tpage, u16 clut, int semi)
+/* One primitive as a strip of 3 or 4 vertices (PlayStation quad order 0,1,2,3 is already a strip). zq: each
+ * vertex's z (1/w, a face of rr_subdiv's), or NULL. */
+static void emit(const vtx_t *v, int n, int textured, int tpage, u16 clut, int semi, const float *zq)
 {
     pvr_ptr_t tex = NULL;
     int fmt = 0, tr, i, depth = (tpage >> 7) & 3;
@@ -336,7 +345,7 @@ static void emit(const vtx_t *v, int n, int textured, int tpage, u16 clut, int s
                 textured = 0;
         }
     }
-    tr = textured || semi >= 0;
+    tr = 1;                     /* all in the translucent list, in order (above) */
     {
         __typeof__(last_op) *l = tr ? &last_tr : &last_op;
         if (!l->valid || l->tex != tex || l->fmt != fmt || l->semi != semi) {
@@ -357,7 +366,7 @@ static void emit(const vtx_t *v, int n, int textured, int tpage, u16 clut, int s
         pv->flags = (i == n - 1) ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
         pv->x = v[i].x;
         pv->y = v[i].y;
-        pv->z = cur_z;
+        pv->z = zq ? zq[i] : cur_z;
         pv->u = v[i].u;
         pv->v = v[i].v;
         pv->argb = v[i].argb;
@@ -418,15 +427,27 @@ static void do_poly(const u32 *w, int len)
     int need = 1 + nv + (tex ? nv : 0) + (gour ? nv - 1 : 0), i, k = 1, tpage = draw_tpage;
     u16 clut = 0;
     vtx_t v[4];
-    u32 col[4], uv[4];
+    u32 col[4], uv[4], xy[4];
+    float zq[4];
+    const float *z = NULL;
 
     if (len < need)
         return;
     for (i = 0; i < nv; i++) {
         col[i] = (i > 0 && gour) ? w[k++] : w[0];
+        xy[i] = w[k];
         vxy(&v[i], w[k++]);
         if (tex)
             uv[i] = w[k++];
+    }
+    if (nv == 4 && ((xy[2] >> 11) & 31) == 0x15) {
+        /* a face of rr_subdiv's: its record, from the bits above X and Y (port/psyq/gte_fast.c) */
+        u32 q = ((xy[0] >> 11) & 31) | ((xy[0] >> 27) << 5) | (((xy[1] >> 11) & 31) << 10) | ((xy[1] >> 27) << 15);
+        if (q < (u32) rr_nquads && rr_quads[q].key == (((u32) (uintptr_t) w - 4) & 0xFFFFFF)) {
+            for (i = 0; i < 4; i++)
+                zq[i] = 1024.0f / (float) rr_quads[q].sz[i];
+            z = zq;
+        }
     }
     if (tex) {
         clut = (u16) (uv[0] >> 16);
@@ -440,7 +461,7 @@ static void do_poly(const u32 *w, int len)
         v[i].u = tex ? ((float) (uv[i] & 0xFF) + 0.0f) / 256.0f : 0;
         v[i].v = tex ? ((float) ((uv[i] >> 8) & 0xFF) + 0.0f) / 256.0f : 0;
     }
-    emit(v, nv, tex != 0, tpage, clut, semi);
+    emit(v, nv, tex != 0, tpage, clut, semi, z);
 }
 
 static void do_rect(const u32 *w, int len)
@@ -478,7 +499,7 @@ static void do_rect(const u32 *w, int len)
         v[i].v = (v0 + ((i & 2) ? ht : 0)) / 256.0f;
         v[i].argb = c;
     }
-    emit(v, 4, tex != 0, draw_tpage, clut, semi);
+    emit(v, 4, tex != 0, draw_tpage, clut, semi, NULL);
 }
 
 static void do_line(const u32 *w, int len)
@@ -503,7 +524,7 @@ static void do_line(const u32 *w, int len)
     v[2].x += dx; v[2].y += dy; v[3].x += dx; v[3].y += dy;
     for (i = 0; i < 4; i++)
         v[i].u = v[i].v = 0;
-    emit(v, 4, 0, 0, 0, semi);
+    emit(v, 4, 0, 0, 0, semi, NULL);
 }
 
 static void do_fill(const u32 *w, int len)
@@ -522,7 +543,7 @@ static void do_fill(const u32 *w, int len)
         v[i].u = v[i].v = 0;
         v[i].argb = color(w[0], 0, 0, -1);
     }
-    emit(v, 4, 0, 0, 0, -1);
+    emit(v, 4, 0, 0, 0, -1, NULL);
 }
 
 static void gp0(const u32 *w, int len)
@@ -569,21 +590,21 @@ static void gp0(const u32 *w, int len)
 #if RR_FPS
 /* Frames per second at the top right, as in F-Zero X and Virtua Racing (RR_FPS=0 leaves it out): the game's frames
  * (DrawOTag calls) per second, measured every half second. Green at 29 or more (the game's full speed is 30),
- * yellow from 20, red below. Sent last in the opaque list, in front of everything (depth GEQUAL, cur_z grows). */
+ * yellow from 20, red below. Sent last in the translucent list: drawn over everything. */
 static void fps_rect(float x0, float y0, float x1, float y1, float z, uint32_t argb)
 {
-    pvr_vertex_t v;
-
-    v.argb = argb;
-    v.oargb = 0;
-    v.z = z;
-    v.u = v.v = 0;
-    v.flags = PVR_CMD_VERTEX;
-    v.x = x0; v.y = y0; pvr_prim(&v, sizeof(v));
-    v.x = x1; v.y = y0; pvr_prim(&v, sizeof(v));
-    v.x = x0; v.y = y1; pvr_prim(&v, sizeof(v));
-    v.flags = PVR_CMD_VERTEX_EOL;
-    v.x = x1; v.y = y1; pvr_prim(&v, sizeof(v));
+    int i;
+    for (i = 0; i < 4; i++) {
+        pvr_vertex_t *v = (pvr_vertex_t *) pvr_dr_target();
+        v->flags = i == 3 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
+        v->x = (i & 1) ? x1 : x0;
+        v->y = (i & 2) ? y1 : y0;
+        v->z = z;
+        v->u = v->v = 0;
+        v->argb = argb;
+        v->oargb = 0;
+        pvr_dr_commit(v);
+    }
 }
 
 static void fps_draw(void)
@@ -608,11 +629,17 @@ static void fps_draw(void)
         last = now;
     }
     col = shown >= 29 ? 0xFF20FF20 : shown >= 20 ? 0xFFFFFF20 : 0xFFFF3030;
-    pvr_poly_cxt_col(&cxt, PVR_LIST_OP_POLY);
+    pvr_poly_cxt_col(&cxt, PVR_LIST_TR_POLY);
     cxt.gen.culling = PVR_CULLING_NONE;
-    cxt.depth.comparison = PVR_DEPTHCMP_GEQUAL;
+    cxt.depth.comparison = PVR_DEPTHCMP_ALWAYS;
+    cxt.depth.write = PVR_DEPTHWRITE_DISABLE;
     pvr_poly_compile(&hdr, &cxt);
-    pvr_prim(&hdr, sizeof(hdr));
+    {
+        uint32_t *d = pvr_dr_target(), *h = (uint32_t *) &hdr;
+        for (n = 0; n < 8; n++)
+            d[n] = h[n];
+        pvr_dr_commit(d);
+    }
     n = shown > 999 ? 999 : (int) shown;
     do {
         digits[nd++] = n % 10;
@@ -638,13 +665,13 @@ static void submit(void)
 {
     int i;
 
+#if RR_FPS
+    fps_draw();
+#endif
     pvr_list_finish();
     pvr_list_begin(PVR_LIST_OP_POLY);
     for (i = 0; i < n_op; i++)
         pvr_prim(&q_op[i], 32);
-#if RR_FPS
-    fps_draw();
-#endif
     pvr_list_finish();
     pvr_scene_finish();
     t_lap(T_SUB);
@@ -714,6 +741,12 @@ u32 psx_DrawOTag(ARGS)
     if ((stat_frames & 255) == 1)
         rr_log("rr: f%lu clut4 %lu clut8 %lu direct prims %lu, conversions %lu\n", (unsigned long) stat_frames,
                (unsigned long) stat_clut4, (unsigned long) stat_clut8, (unsigned long) stat_direct, (unsigned long) stat_conv);
+    if ((stat_frames & 255) == 1) {
+        rr_log("rr: f%lu faces whole %lu, subdivided %lu\n", (unsigned long) stat_frames,
+               (unsigned long) rr_sub_quads, (unsigned long) rr_sub_orig);
+        rr_sub_quads = rr_sub_orig = 0;
+    }
+    rr_nquads = 0;              /* the OT's packets are drawn: the next one's records start again */
     stat_clut4 = stat_clut8 = stat_direct = stat_conv = 0;
     stat_prims = 0;
     return 0;
@@ -806,6 +839,7 @@ void rr_gpu_init(void)
         .opb_sizes = { PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_0 },
         .vertex_buf_size = 1024 * 1024,
         .opb_overflow_count = 3,
+        .autosort_disabled = 1,        /* the translucent list in the order sent: the OT's (emit) */
     };
     pvr_init(&params);
     pvr_set_pal_format(PVR_PAL_ARGB1555);

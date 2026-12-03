@@ -100,6 +100,7 @@ static size_t fill(snd_stream_hnd_t h, uintptr_t left, uintptr_t right, size_t r
     static int16_t bl[4096] __attribute__((aligned(32))), br[4096] __attribute__((aligned(32)));
     unsigned n = req / 4, i;
     int gll = gain[0], glr = gain[1], grr = gain[2], grl = gain[3];
+    int mix = !(gll == 128 && glr == 0 && grr == 128 && grl == 0);     /* CdMix other than straight through */
     (void) h;
     if (n > 4096)
         n = 4096;
@@ -117,7 +118,7 @@ static size_t fill(snd_stream_hnd_t h, uintptr_t left, uintptr_t right, size_t r
             rr_music_frames++;
             l = ima(&pl, &il, b >> 4);
             r = ima(&pr, &ir, b & 15);
-            {
+            if (mix) {
                 int ol = (l * gll + r * grl) >> 7, or_ = (r * grr + l * glr) >> 7;
                 l = ol > 32767 ? 32767 : ol < -32768 ? -32768 : ol;
                 r = or_ > 32767 ? 32767 : or_ < -32768 ? -32768 : or_;
