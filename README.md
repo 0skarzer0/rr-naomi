@@ -10,7 +10,8 @@ NAOMI.
 **Estado (2026-12-03):** arranca y se juega **en la placa** (mueble de Crazy Taxi, volante y pedales): título,
 demo, menú y carrera, a 30 cuadros/s (como en la PlayStation), con efectos y música. Las caras cercanas se dibujan
 enteras con la perspectiva de la PowerVR en lugar de partirlas en trozos. Contador de cuadros por segundo arriba a la
-derecha. Mandos: volante, gas y freno; palanca = arriba/abajo (marchas); START + palanca = B/A. Plan y estado en
+derecha. Mandos: volante, gas y freno; palanca = arriba/abajo (marchas); START + palanca = B/A. Los 12 coches y el negro,
+desbloqueados desde el principio; récords y opciones en la VMU (`RIDGERCR.SAV`). Plan y estado en
 [docs/plan.md](docs/plan.md).
 
 Uso (en WSL o Ubuntu): `D2N=ruta/a/dc2naomi bash build_rr.sh "CARPETA_DEL_DISCO"` → `build/rr_dc2naomict.bin`.
@@ -34,5 +35,7 @@ Uso (en WSL o Ubuntu): `D2N=ruta/a/dc2naomi bash build_rr.sh "CARPETA_DEL_DISCO"
   [decompals/old-gcc](https://github.com/decompals/old-gcc).
 - [Neill Corlett](https://github.com/kidoz/ecm) (formato ECM, en el que viene la pista de datos del volcado).
 - [KallistiOS](https://github.com/KallistiOS/KallistiOS): también su driver de sonido para la AICA y los streams.
+- [Almar's Guides](https://almarsguides.com/retro/walkthroughs/ps1/games/ridgeracer/codebreaker/japan/): su código
+  "Have All Cars" de la versión japonesa llevó a la variable del número de coches.
 - [vr32x-naomi](https://github.com/0skarzer0/vr32x-naomi): la forma de la música (ADPCM en el disco, un hilo que llena
   un stream en modo directo) y `tools/adpcm.c`.

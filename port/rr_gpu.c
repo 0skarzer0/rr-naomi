@@ -952,6 +952,7 @@ u32 psx_DrawOTag(ARGS)
     u32 *p = rr_ptr(a0);
     int guard = 0;
     UNUSED; rr_check("DrawOTag");
+    rr_save_frame();
 
     n_op = n_tr = 0;
     last_op.valid = last_tr.valid = 0;

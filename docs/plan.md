@@ -139,10 +139,30 @@
     órdenes desconocidas) una sola vez.
   - Placa, demo: sigue a 30 cuadros/s (en carrera sobra de 1,5 a 8 ms por cuadro esperando el VSync).
 
+- 2026-12-03, segunda ronda de fotos (el usuario: "todo arreglado menos las líneas azules ... y el rectángulo gris y
+  verde del cielo"):
+  - **El rectángulo del cielo** solo sale en placa (en Flycast la misma toma está limpia): ocupa justo las dos filas
+    de tiles de arriba y cuatro tiles de ancho. El juego deja muchos polígonos muy por encima de la pantalla (y hasta
+    -2000) y a los lados; en la PowerVR llenaban las listas de los tiles de arriba. Ahora los que caen del todo fuera
+    no se mandan (también ahorra trabajo), y la lista translúcida tiene bins de 32 con 8 bloques de reserva.
+  - **Líneas azules**: a doble resolución se ven grietas de menos de un píxel de la PlayStation entre polígonos (el
+    cielo detrás). Todos los polígonos opacos crecen un píxel de pantalla, no solo las caras enteras.
+  - La GPU de la PlayStation descarta triángulos de más de 1023x511; ahora también aquí (no las caras enteras de
+    `rr_subdiv`: la PlayStation las recibía troceadas, y sin esa excepción se abrían agujeros en la carretera).
+  - Placa: 30 cuadros/s (en la peor ventana sobra 1 ms).
+- 2026-12-04, **desbloqueos y VMU** (`port/rr_save.c`), lo que pidió el usuario:
+  - Coches: el selector va del coche `-D_801D77D8` a `D_80173300 - 1` (`func_8001E470`). `D_80173300` vale 12 si se
+    limpió el Galaxian de la carga (`D_801D35C8`) y 4 si no (`func_8001F0FC`); `D_801D77D8 = 1` es el coche negro,
+    premio de la Contrarreloj (`func_8001483C`). Cada cuadro: 4 pasa a 12 y `D_801D77D8 = 1`. Flycast (con el coche
+    forzado a -1, `RR_PORTDEFS=-DRR_TESTCAR=-1`): el negro sale en el selector y corre.
+  - Partida: los 232 bytes que la versión de PlayStation guarda en la tarjeta (`func_800314BC` los llena,
+    `func_80031668` los aplica: récords, mejores vueltas, circuitos ganados, opciones, el Galaxian, el negro) van a
+    `RIDGERCR.SAV` de la VMU emulada. Se lee en el primer cuadro (`main` ya puso los valores de fábrica) y un hilo
+    la escribe 2 s después del último cambio (sin contar lo último elegido, que cambia con la demo).
+  - Placa: "save: written to the VMU", y el vigilante de la Pi la pasó a `dc-rr_dc2naomict.vmu`. 30 cuadros/s.
+
 ## Siguiente
 
-1. Que el usuario confirme en el mueble la salida, las gradas, los edificios, las líneas azules y el recuadro verde
-   de arriba (este no lo he visto en Flycast; quizá era también la ventana de texturas).
-2. La pantalla gigante del edificio de la salida (el galaxian, en magenta según el usuario): comprobar si la
-   ventana de texturas lo arregla; si no, es la imagen que el juego copia en VRAM.
-3. Tarjeta de memoria (récords) y extras desbloqueados, si el usuario los quiere.
+1. Que el usuario confirme en el mueble el cielo (rectángulo), las líneas azules, el coche negro y que los récords
+   siguen tras apagar.
+2. Los circuitos extra (al revés) siguen pidiendo ganar los cuatro: `D_801733C0 |= 0xF` los abriría, si los quiere.

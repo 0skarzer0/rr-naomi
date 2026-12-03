@@ -39,6 +39,7 @@ void rr_music_init(void);
 void rr_music_play(int track);
 void rr_music_pause(int on);
 void rr_music_stop(void);
+void rr_save_frame(void);          /* rr_save.c: unlocks, and the save in the VMU */
 void rr_music_mix(int ll, int lr, int rr, int rl);
 int rr_music_ended(void);
 
