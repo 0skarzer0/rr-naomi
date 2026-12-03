@@ -1,6 +1,6 @@
 /*
- * rr_sys.c - the rest of what PsyQ did with the hardware: pads (as a neGcon), memory card (none yet), sound
- * (silent for now), the BIOS's C library and critical sections.
+ * rr_sys.c - the rest of what PsyQ did with the hardware: pads (as a neGcon), memory card (none yet), the parts of
+ * libsnd with nothing to do (the voices are in rr_snd.c), the BIOS's C library and critical sections.
  */
 #include <kos.h>
 #include <string.h>
@@ -107,12 +107,12 @@ u32 psx_SetMem(ARGS) { UNUSED; return 0; }
 u32 psx_EnterCriticalSection(ARGS) { UNUSED; return 1; }
 u32 psx_ExitCriticalSection(ARGS) { UNUSED; return 1; }
 
-/* ---- sound (libsnd / libspu): silent for now ---- */
+/* ---- sound (libsnd / libspu): the rest ---- */
 #define SND(name) u32 psx_##name(ARGS) { UNUSED; return 0; }
+/* SsSetMVol, SsSetSerialAttr, SsSetSerialVol, SsUtReverbOff/On, SsUtSetReverbDepth/Type, SsSetTableSize,
+ * SsSetTickMode, SsStart, SsSeqCalledTbyT: nothing to do (the voices are in rr_snd.c) */
 SND(func_8004DF6C) SND(func_80051B24) SND(func_8004DFC4) SND(func_8004D3E0) SND(func_8004D3C0)
-SND(func_8004D470) SND(func_8004D400) SND(func_8004BE7C) SND(func_8004BA7C) SND(func_8004C380)
-SND(func_8004C74C) SND(func_8004C8AC) SND(func_8004D328) SND(func_8004D8C4) SND(func_8004D9B4)
-SND(func_8004DB58) SND(func_8004DC34) SND(func_8004E178)
+SND(func_8004D470) SND(func_8004D400) SND(func_8004D9B4) SND(func_8004DB58) SND(func_8004DC34) SND(func_8004E178)
 u32 psx_func_8004C0B8(ARGS) { UNUSED; return 1; }   /* SsVabTransCompleted: done */
 
 /* ---- the BIOS's C library, for the translated code (addresses through rr_ptr) ---- */
