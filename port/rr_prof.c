@@ -10,6 +10,7 @@
  */
 #include <kos.h>
 #include <dc/wdt.h>
+#include <dc/perfctr.h>
 #include "rr.h"
 
 #ifdef RR_PROF
@@ -28,8 +29,45 @@ static void sample(void *data)
     }
 }
 
+/* The SH-4's second performance counter (the first is KallistiOS's clock), counting during the game's part of the
+ * frame only: one event per window of 128 frames, in turn (rr_prof_report, from rr_gpu.c's us/frame line). */
+static const struct { perf_cntr_event_t ev; const char *name; } pmc[] = {
+    { PMCR_ELAPSED_TIME_MODE, "cycles" },
+    { PMCR_INSTRUCTION_ISSUED_MODE, "instructions" },
+    { PMCR_PIPELINE_FREEZE_BY_ICACHE_MISS_MODE, "icache-stall" },
+    { PMCR_PIPELINE_FREEZE_BY_DCACHE_MISS_MODE, "dcache-stall" },
+    { PMCR_INSTRUCTION_CACHE_MISS_MODE, "icache-miss" },
+    { PMCR_OPERAND_CACHE_MISS_MODE, "dcache-miss" },
+};
+static unsigned pmc_i;
+
+void rr_prof_set(int on)
+{
+    if (on == rr_prof_on)
+        return;
+    rr_prof_on = on;
+    if (on)
+        perf_cntr_resume(PRFC1);
+    else
+        perf_cntr_stop(PRFC1);
+}
+
+void rr_prof_report(unsigned frames)
+{
+    rr_log("rr: pmc %s %lu per frame\n", pmc[pmc_i].name, (unsigned long) (perf_cntr_count(PRFC1) / frames));
+    pmc_i = (pmc_i + 1) % (sizeof pmc / sizeof pmc[0]);
+    perf_cntr_stop(PRFC1);
+    perf_cntr_clear(PRFC1);
+    perf_cntr_start(PRFC1, pmc[pmc_i].ev, PMCR_COUNT_CPU_CYCLES);
+    if (!rr_prof_on)
+        perf_cntr_stop(PRFC1);
+}
+
 void rr_prof_init(void)
 {
+    perf_cntr_clear(PRFC1);
+    perf_cntr_start(PRFC1, pmc[0].ev, PMCR_COUNT_CPU_CYCLES);
+    perf_cntr_stop(PRFC1);
     wdt_enable_timer(0, 1013, 15, sample, NULL);
     rr_log("rr: profile ring at %p, %d samples\n", (void *) rr_prof_ring, RR_PROF_N);
 }

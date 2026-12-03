@@ -17,7 +17,9 @@ KOS_INIT_FLAGS(INIT_DEFAULT);
 struct rr_logring { char magic[8]; uint32_t pos; char text[LOGSZ]; };
 struct rr_logring rr_logring = { "RRLOG!!", 0, { 0 } };
 
-static void log_v(const char *fmt, va_list ap)
+/* Only rr_fatal's message, and every line in RR_LOGOUT=1 builds, also goes to stdout (the serial port): written
+ * there by polling, a line took some 7 ms, a frame's hitch every time the statistics were logged. */
+static void log_v(const char *fmt, va_list ap, int out)
 {
     char line[256];
     int n = vsnprintf(line, sizeof line, fmt, ap), i;
@@ -26,14 +28,17 @@ static void log_v(const char *fmt, va_list ap)
         n = sizeof line - 1;
     for (i = 0; i < n; i++)
         rr_logring.text[rr_logring.pos++ % LOGSZ] = line[i];
-    fputs(line, stdout);
+#ifndef RR_LOGOUT
+    if (out)
+#endif
+        fputs(line, stdout);
 }
 
 void rr_log(const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
-    log_v(fmt, ap);
+    log_v(fmt, ap, 0);
     va_end(ap);
 }
 
@@ -41,7 +46,7 @@ void rr_fatal(const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
-    log_v(fmt, ap);
+    log_v(fmt, ap, 1);
     va_end(ap);
     for (;;)
         thd_sleep(1000);

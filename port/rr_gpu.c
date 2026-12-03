@@ -584,6 +584,15 @@ u32 psx_DrawOTag(ARGS)
                (unsigned long) (t_acc[T_VS0] / 128), (unsigned long) (t_acc[T_RDONE] / 128),
                (unsigned long) (t_acc[T_CONV] / 128), (unsigned long) (t_acc[T_READY] / 128),
                (unsigned long) (t_acc[T_SUB] / 128));
+#ifdef RR_PROF
+        {
+            extern uint32_t rr_gte_rtp_n, rr_gte_rtp_slow;
+            rr_log("rr: rtp per frame %lu (slow %lu)\n", (unsigned long) (rr_gte_rtp_n / 128),
+                   (unsigned long) (rr_gte_rtp_slow / 128));
+            rr_gte_rtp_n = rr_gte_rtp_slow = 0;
+            rr_prof_report(128);
+        }
+#endif
         memset(t_acc, 0, sizeof t_acc);
     }
     if ((++stat_frames & 255) == 1)

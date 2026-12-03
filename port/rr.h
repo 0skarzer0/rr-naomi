@@ -44,7 +44,9 @@ extern volatile uint32_t rr_vblank_count;
 void rr_prof_init(void);
 #ifdef RR_PROF
 extern volatile int rr_prof_on;
-#define RR_PROF_ON(v) (rr_prof_on = (v))
+void rr_prof_set(int on);
+void rr_prof_report(unsigned frames);
+#define RR_PROF_ON(v) rr_prof_set(v)
 #else
 #define RR_PROF_ON(v) ((void) 0)
 #endif
